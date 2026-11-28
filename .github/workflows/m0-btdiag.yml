@@ -1,0 +1,90 @@
+# M0 BTDIAG diagnostic kernel build. Standalone — does NOT modify bringup.yml.
+# Reuses the proven native stage recipe (macos-26-intel, Xcode 26.6, SDK 26.5).
+# The only source delta is devices/nabu/patches/xnu/m0-btdiag-emitter.patch
+# (plus its series entry), which emits boot-only BTDIAG lines via printf.
+# No Bluetooth hardware init, no ESP, no device flashing in this workflow.
+name: NABU M0 BTDIAG kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      root_policy_dir:
+        description: 'Repo path to generated public policy headers/anchor (OS/SystemOS/App)'
+        type: string
+        required: true
+      root_profile:
+        description: 'Repo path to matching generated root.local.toml'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nabu27-m0-btdiag
+  cancel-in-progress: false
+
+jobs:
+  m0-kernel:
+    runs-on: macos-26-intel
+    timeout-minutes: 180
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      GITHUB_TOKEN: ${{ github.token }}
+      NABU_ROOT_POLICY_DIR: ${{ inputs.root_policy_dir }}
+      UNIXNU_ROOT_PROFILE: ${{ inputs.root_profile }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Require verified Intel host, Xcode 26.6 and SDK 26.5
+        run: |
+          test "$(uname -m)" = x86_64
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.5
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
+      - name: Install upstream build tools
+        run: |
+          brew install cmake ninja unifdef llvm lld dtc
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          python3 -m pip install numpy==2.2.6 capstone==5.0.7 unicorn==2.1.4
+      - name: Select the fresh NABU profile and verify inputs
+        run: |
+          test -n "$NABU_ROOT_POLICY_DIR" && test -n "$UNIXNU_ROOT_PROFILE"
+          test -f "$UNIXNU_ROOT_PROFILE"
+          for window in OS SystemOS App; do
+            test -f "$NABU_ROOT_POLICY_DIR/$window/trusted-key.bin"
+            test -f "$NABU_ROOT_POLICY_DIR/$window/manifest.header.bin"
+            test -f "$NABU_ROOT_POLICY_DIR/$window/verification.json"
+          done
+          export NABU_ROOT_POLICY_DIR="$GITHUB_WORKSPACE/$NABU_ROOT_POLICY_DIR"
+          export UNIXNU_ROOT_PROFILE="$GITHUB_WORKSPACE/$UNIXNU_ROOT_PROFILE"
+          echo "NABU_ROOT_POLICY_DIR=$NABU_ROOT_POLICY_DIR" >> "$GITHUB_ENV"
+          echo "UNIXNU_ROOT_PROFILE=$UNIXNU_ROOT_PROFILE" >> "$GITHUB_ENV"
+          ./unixnu defconfig nabu_macos27_defconfig -D devices/nabu --os macos-27
+      - name: Assert M0 emitter patch is in the series exactly once
+        run: |
+          test "$(grep -c '^m0-btdiag-emitter.patch$' devices/nabu/patches/xnu/series)" = 1
+          test -f devices/nabu/patches/xnu/m0-btdiag-emitter.patch
+      - name: Compile kernel with M0 BTDIAG emitter
+        run: python3 devices/nabu/scripts/compile-bootstrap.py --full
+      - name: Verify M0 BTDIAG kernel (arch + markers + gates + SHA256)
+        run: |
+          K=$(find out/nabu -path '*/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf' | head -1)
+          test -n "$K"
+          python3 devices/nabu/tests/verify_m0_kernel.py \
+            --kernel "$K" \
+            --output out/m0-btdiag-verification.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nabu27-m0-btdiag
+          path: |
+            out/m0-btdiag-verification.json
+            out/nabu/**/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+            out/nabu/**/native-verification.json
+            out/nabu/**/logs/
+          if-no-files-found: warn
+          retention-days: 14

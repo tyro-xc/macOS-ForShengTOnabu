@@ -1,0 +1,100 @@
+{
+  "phase": "14C",
+  "goal": "Prepare standalone M0 BTDIAG remote CI build (route C)",
+  "verdict": "BLOCKED_BY_INPUT",
+  "verdict_detail": "All code/patch/workflow/acceptance work is complete and locally committed. Dispatch requires only: (1) fine-grained PAT, (2) root policy OS/SystemOS/App three windows, (3) matching root.local.toml, (4) explicit push+dispatch authorization.",
+  "timestamp_utc": "2026-11-28T06:22:00Z",
+  "fork": {
+    "url": "https://github.com/tyro-xc/macOS-ForShengTOnabu",
+    "verified_readonly": true,
+    "main_head": "fb11a7fb057a5ccbd441c76ed3bb5c91cfd6ad7f",
+    "local_origin_unchanged": "https://github.com/baimaosuki/macOS-ForShengTOnabu.git"
+  },
+  "local_auth_state": {
+    "keychain_github_entries": 0,
+    "gh_cli": "MISSING",
+    "token_env": "none",
+    "conclusion": "No local credential; PAT is the only viable route for agent-driven push+dispatch"
+  },
+  "worktree": {
+    "path": "/Users/mzh/WorkBuddy/2026-11-10-19-47-01/work-macos27/m0-build",
+    "branch": "nabu-m0-btdiag",
+    "base_commit": "fb11a7fb057a5ccbd441c76ed3bb5c91cfd6ad7f",
+    "head_commit": "f2134ae (local, NOT pushed)",
+    "gpu_mainline_untouched": true,
+    "gpu_mainline_branch": "arm64-port",
+    "gpu_uncommitted_changes_preserved": 21,
+    "pinned_head": "effe4ec5c57cd400a5f818b21c9903fef237edbc",
+    "pinned_clean": true
+  },
+  "deliverables": [
+    {
+      "path": "devices/nabu/patches/xnu/m0-btdiag-emitter.patch",
+      "sha256": "f4e105285fed8251fd3e64ab9082f50d793c1908f6a6688b3c43bfcbddb44fec",
+      "purpose": "printf-based BTDIAG boot emitter in kernel_bootstrap(); no hardware init"
+    },
+    {
+      "path": "devices/nabu/patches/xnu/series",
+      "sha256": "f2866e325726b1ad45e22b04b3091ea8122a9a126b2176555b10d74a6aa34bee",
+      "purpose": "M0 patch mounted at position 12, after console-capture patch"
+    },
+    {
+      "path": "devices/nabu/tests/verify_m0_kernel.py",
+      "sha256": "5f37447c01bb7ecc65b568b10bad07cdd6a18b2651bc860ec261df155a7dfe6a",
+      "purpose": "Host acceptance: arm64e MH_EXECUTE + BTDIAG markers + gates + SHA/UUID"
+    },
+    {
+      "path": ".github/workflows/m0-btdiag.yml",
+      "sha256": "4630db15e17a0ee1cd317f2254dea63a874deed6d35c755d1e7384ffdf449e98",
+      "purpose": "Standalone workflow; macos-26-intel/Xcode26.6/SDK26.5; bringup.yml untouched"
+    },
+    {
+      "path": "devices/nabu/bluetooth/M0_CI_DISPATCH.md",
+      "sha256": "95d34dc14a64e1a706cce66458c1ded4b786e2303ff73590c94b576f467865ae",
+      "purpose": "Dispatch guide: inputs, one-command trigger, acceptance, rollback"
+    }
+  ],
+  "tests": {
+    "patch_dry_run": "PASS",
+    "patch_apply_btdiag_count": 3,
+    "patch_roundtrip_identical": true,
+    "acceptance_positive": "15/15 PASS",
+    "acceptance_negative_tamper": "FAIL as expected (first_failure=BTDIAG marker)",
+    "workflow_yaml": "static text; pyyaml unavailable for parse"
+  },
+  "ci_inputs": {
+    "ipsw": {
+      "path": "/Volumes/Monterey - 数据/Users/UniversalMac_27.3_26C5035r_Restore.ipsw",
+      "bytes": 27206093542,
+      "status": "PRESENT"
+    },
+    "kernelcache_decompressed": {
+      "path": "/Volumes/Monterey - 数据/nabu-build/out/ipsw/26C5035r/kernelcache.decompressed",
+      "sha256": "d1003b5143ffd88439b4d45b6017f587171cfe6855660bed05370a2ea5db9fe9",
+      "fixture_match": true,
+      "status": "PRESENT"
+    },
+    "root_policy_three_windows": {"status": "MISSING", "detail": "OS/SystemOS/App trusted-key.bin + manifest.header.bin + verification.json"},
+    "root_local_toml": {"status": "MISSING"},
+    "runner": "macos-26-intel (verified historical CI)",
+    "xcode_sdk": "26.6 / 26.5 (remote runner provides)"
+  },
+  "blocked_on": [
+    "fine-grained PAT (Contents:write + Actions:write on tyro-xc fork)",
+    "root policy three windows (OS/SystemOS/App)",
+    "matching root.local.toml",
+    "explicit authorization to push + dispatch"
+  ],
+  "next_steps": [
+    "User supplies PAT + root policy/profile paths + authorization",
+    "git push -u dispatch nabu-m0-btdiag (temporary remote, origin unchanged)",
+    "POST workflow_dispatch to m0-btdiag.yml",
+    "Download nabu27-m0-btdiag artifact, run verify_m0_kernel.py (expect 15/15)",
+    "Only then: separate authorization for ESP write / first M0 boot"
+  ],
+  "boundaries_respected": [
+    "no ESP write", "no device boot", "no hardware probe", "no GPU mainline change",
+    "no pinned QcaBluetooth change", "no push", "no remote dispatch", "no large IPSW download",
+    "no fabricated root policy/kernelcache"
+  ]
+}

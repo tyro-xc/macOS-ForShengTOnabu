@@ -1,0 +1,20 @@
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -529,6 +529,16 @@ kernel_bootstrap(void)
+ 	code_signing_config_t cs_config;
+ 
+ 	printf("%s\n", version); /* log kernel version */
++
++	/* M0 BTDIAG: boot-only marker. No GPIO/regulator/UART/HCI/firmware/Qualcomm
++	 * initialization. Emitted through printf -> console_write ->
++	 * nabu_capture_append -> NABULOG2 (see esp-log-critical-exit.patch). The
++	 * marker is unconditional in this dedicated M0 kernel so it is bound to
++	 * this kernel image, not to an unverified boot argument. */
++	printf("BTDIAG phase=BOOT mode=M0 probe=HARDWARE_PROBE_DISABLED "
++	       "marker=m0-btdiag-emitter-v1\n");
++	printf("BTDIAG gate=NO_GPIO NO_REGULATOR NO_UART NO_HCI NO_FIRMWARE "
++	       "NO_QUALCOMM_INIT\n");
+ 
+ #if HAS_UPSI_FAILURE_INJECTION
+ 	check_for_failure_injection(XNU_STAGE_BOOTSTRAP_START);

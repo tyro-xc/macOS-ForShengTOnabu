@@ -9,6 +9,7 @@ device:compat/pac/debug-return-address.patch
 soc:patches/xnu/sm8150-cold-start.patch
 device:compat/pac/kernel-cache-fixups.patch
 esp-log-critical-exit.patch
+m0-btdiag-emitter.patch
 esp-log-windowserver-abort.patch
 device:compat/pac/zzzzzz-nabu-emulation-dispatch.patch
 device:compat/pac/zzzzzzz-nabu-zeta-ordinary.patch

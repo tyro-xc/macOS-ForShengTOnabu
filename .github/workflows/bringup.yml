@@ -1,3 +1,4 @@
+# Re-register workflows after fork
 name: NABU fresh macOS 27.3
 on:
   workflow_dispatch:

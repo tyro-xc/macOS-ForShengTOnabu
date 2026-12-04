@@ -53,8 +53,12 @@ def main():
     subprocess.run([sys.executable,str(ROOT / 'devices/nabu/tests/check-gpu-handoff27.py'),
                     '--userspace-wire',str(ROOT / 'devices/nabu/compat/gpu/NativeGOPWire-v1.h'),
                     '--output',str(ROOT / 'out/nabu27-gpu-handoff-host')],check=True)
+    # Reuse the defconfig recorded by the workflow. Passing --os here makes
+    # Context prefer the board's per-OS default defconfig instead of that
+    # recorded selection, so it looks in a different work directory and
+    # cannot find .config.
     args = cli.parser().parse_args([
-        "build", "kernel", "-D", str(ROOT / "devices/nabu"), "--os", "macos-27"
+        "build", "kernel", "-D", str(ROOT / "devices/nabu")
     ])
     ctx = Context(args)
     # Bootstrap needs only the selected shared components, never SM8550's GPU.

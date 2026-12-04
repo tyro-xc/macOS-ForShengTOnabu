@@ -79,7 +79,21 @@ static bool backingPressure(){return false;}
 static bool takeBacking(size_t,unsigned,bool,bool,NativeAdrenoBackingStorage &){return false;}
 static bool cacheBacking(NativeAdrenoBackingStorage &){return false;}
 static void noteBackingReject(unsigned){}
-enum {BackingRejectQuarantined,BackingRejectBusy,BackingRejectPressure,BackingRejectImported,BackingRejectPooled};
+enum BackingRejectReason : unsigned {
+BackingRejectNotOwned,
+BackingRejectNotPrepared,
+BackingRejectNotWriteCombined,
+BackingRejectQuarantined,
+BackingRejectNoSpans,
+BackingRejectZeroSize,
+BackingRejectOversized,
+BackingRejectNoEvictableEntry,
+BackingRejectNoSlot,
+BackingRejectImported,
+BackingRejectPooled,
+BackingRejectPressure,
+BackingRejectBusy
+};
 struct {IOBufferMemoryDescriptor *descriptor=nullptr;size_t bytes=0;uint64_t physical=0;char *virt=nullptr;} pool;
 static bool poolTake(size_t,size_t *){return false;}
 static void poolGive(size_t,size_t){}

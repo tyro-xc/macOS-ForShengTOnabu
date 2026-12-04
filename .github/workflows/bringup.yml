@@ -1,3 +1,4 @@
+# Re-register workflows after fork
 name: NABU fresh macOS 27.3
 on:
   workflow_dispatch:
@@ -29,20 +30,20 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
-      - name: Require macOS host and report SDK
+      - name: Require Intel host and report SDK
         run: |
-          test "$(uname -m)" = x86_64 -o "$(uname -m)" = arm64
-          # uses active Xcode developer dir (set via xcode-select or DEVELOPER_DIR; SDK >= 26.5)
+          test "$(uname -m)" = x86_64
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
-          test "$(xcrun --sdk macosx --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
       - name: Build and verify signed standard arm64 boot tools
         run: python3 devices/nabu/scripts/build-boot-tools.py --output out/nabu27-boot-tools
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nabu27-boot-tools
           path: out/nabu27-boot-tools/
@@ -56,19 +57,19 @@ jobs:
       NABU_ROOT_POLICY_DIR: ${{ inputs.root_policy_dir }}
       UNIXNU_ROOT_PROFILE: ${{ inputs.root_profile }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
-      - name: Require macOS host and report SDKs
+      - name: Require Intel host and report SDKs
         run: |
-          test "$(uname -m)" = x86_64 -o "$(uname -m)" = arm64
-          # uses active Xcode developer dir (set via xcode-select or DEVELOPER_DIR; SDK >= 26.5)
+          test "$(uname -m)" = x86_64
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          test "$(xcrun --sdk iphoneos --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.5
           xcrun --sdk macosx --show-sdk-version
-          test "$(xcrun --sdk macosx --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
       - name: Install upstream build tools
         run: |
           brew install cmake ninja unifdef llvm lld dtc
@@ -89,7 +90,7 @@ jobs:
           echo "NABU_ROOT_POLICY_DIR=$NABU_ROOT_POLICY_DIR" >> "$GITHUB_ENV"
           echo "UNIXNU_ROOT_PROFILE=$UNIXNU_ROOT_PROFILE" >> "$GITHUB_ENV"
           ./unixnu defconfig nabu_macos27_defconfig -D devices/nabu --os macos-27
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: kernel-cache
         with:
           key: nabu27-native-v2-${{ runner.arch }}-${{ hashFiles('patches/**', 'profiles/**', 'devices/nabu/patches/**', 'devices/nabu/compat/pac/**', 'devices/nabu/configs/**', 'soc/sm8150/patches/**') }}-${{ github.sha }}
@@ -102,7 +103,7 @@ jobs:
             out/nabu/**/tree/build/xnu/
       - name: Compile upstream kernel and all fresh NABU source drivers
         run: python3 devices/nabu/scripts/compile-bootstrap.py --full
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always() && steps.kernel-cache.outputs.cache-hit != 'true'
         with:
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
@@ -112,7 +113,7 @@ jobs:
             out/nabu/**/tree/.cache/xnu-work/
             out/nabu/**/tree/.cache/fakeroot/
             out/nabu/**/tree/build/xnu/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: nabu27-native
@@ -163,13 +164,13 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
-      - name: Require macOS host and prepare runtime tools
+      - name: Require Intel host and prepare runtime tools
         run: |
-          test "$(uname -m)" = x86_64 -o "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           python3 devices/nabu/scripts/install-runtime-tools.py
           python3 -m pip install cryptography
       - name: Select the fresh profile and prepare packed seed tools
@@ -183,7 +184,7 @@ jobs:
           test -n "$NABU_RUNTIME_RECIPIENT"
           test -f "$NABU_RUNTIME_RECIPIENT"
           python3 devices/nabu/scripts/build-fresh-runtime.py --recipient "$NABU_RUNTIME_RECIPIENT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nabu27-runtime-encrypted
           path: |
@@ -198,21 +199,21 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
       - name: Select SDK 26.5 and install public build tools
         run: |
-          # uses active Xcode developer dir (set via xcode-select or DEVELOPER_DIR; SDK >= 26.5)
-          test "$(xcrun --sdk macosx --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
           brew install llvm ninja bison glslang shaderc rustup
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           python3 -m pip install capstone==5.0.7
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: gpu-cargo-cache
         with:
           key: nabu27-m2v-cargo-v2-${{ runner.arch }}-${{ github.sha }}
@@ -231,7 +232,7 @@ jobs:
         run: python3 devices/nabu/scripts/build-nabu-m2v27.py --phase plugin --output out/nabu27-gpu-userspace
       - name: Verify signed binaries and reject unsupported PAuth instructions
         run: python3 devices/nabu/scripts/build-nabu-m2v27.py --phase verify --output out/nabu27-gpu-userspace
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always() && steps.gpu-cargo-cache.outputs.cache-hit != 'true'
         with:
           key: ${{ steps.gpu-cargo-cache.outputs.cache-primary-key }}
@@ -239,7 +240,7 @@ jobs:
             ~/.cargo/registry
             .ci-cache/nabu27-m2v-target
             .ci-cache/nabu27-m2v-prebuilt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: nabu27-gpu-userspace

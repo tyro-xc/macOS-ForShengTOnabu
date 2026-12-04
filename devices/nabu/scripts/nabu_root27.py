@@ -29,6 +29,32 @@ def save(path, value):
         stream.write(json.dumps(value, indent=2) + '\n')
 
 
+def copyfile_with_retry(source, destination, attempts=6, delay=5):
+    """copyfile with retries; tolerates transient USB/FUSE I/O errors.
+
+    errno 5/19/100 = classic EIO/ENXIO; errno 6 = ENXIO "Device not configured",
+    observed when the Paragon/NTFS FUSE volume is briefly ejected and remounted
+    under sustained write load. The driver often remounts itself writable within
+    seconds (observed read-only -> macfuse rw on its own), so retrying with a
+    longer wait lets it recover. Combined with export_volume's resume support,
+    a retry failure no longer loses the whole volume.
+    """
+    import time
+    for attempt in range(attempts):
+        try:
+            shutil.copyfile(source, destination)
+            return
+        except OSError as error:
+            retryable = error.errno in (5, 6, 19, 100)
+            last = attempt == attempts - 1
+            if not retryable or last:
+                raise
+            print(f'retry {attempt + 1}/{attempts - 1} after I/O error '
+                  f'(errno {error.errno}) on {source}, sleeping {delay}s...',
+                  flush=True)
+            time.sleep(delay)
+
+
 def export_volume(source, output):
     """Read decompressed bytes through a read-only mount; record native owners.
 
@@ -36,10 +62,57 @@ def export_volume(source, output):
     does not expose SF_RESTRICTED. This is a new image, not an in-place edit.
     """
     source, output = source.resolve(), output.absolute()
-    if output.exists() or output.is_relative_to(source):
-        raise ValueError('Export must be a new directory outside the source')
-    output.mkdir(parents=True)
+    if output.is_relative_to(source):
+        raise ValueError('Export must be outside the source')
+    # 断点续跑：输出目录已存在时复用已完成的文件，不重新导出。
+    # 判定方式：目标存在且大小与源一致 => 视为已完整写入。
+    # 源是只读挂载的 APFS，内容不会变；copyfile 是边写边增长大小，弹卷留下的
+    # 半成品必然比源小，故大小一致即完整。不用 sha256 是因为在 NTFS/FUSE 上
+    # 读回几十 GiB 算哈希要半小时，会把续跑的收益全部抵消。
+    def _already_complete(src_path, dst_path):
+        try:
+            return (dst_path.is_file() and src_path.is_file()
+                    and dst_path.stat().st_size == src_path.stat().st_size)
+        except OSError:
+            return False
+
+    import time
+    t0 = time.monotonic()
+    last_print = [t0]
+
+    def elapsed():
+        s = int(time.monotonic() - t0)
+        return f'{s // 60}m{s % 60:02d}s'
+
+    def progress(done, total, done_bytes, total_bytes, skipped, copied, cur):
+        now = time.monotonic()
+        if now - last_print[0] < 3:
+            return
+        last_print[0] = now
+        pct = (100.0 * done / total) if total else 0.0
+        db = done_bytes / (1 << 30)
+        tb = total_bytes / (1 << 30)
+        print(f'[{pct:5.1f}%] {done}/{total} 文件 | 跳过{skipped} 新写{copied} '
+              f'| {db:.1f}/{tb:.1f} GiB | 用时{elapsed()} | {cur}',
+              flush=True)
+
+    output.mkdir(parents=True, exist_ok=True)
+    # 预扫描：只 stat 不读内容，给进度条算总数。源是本地只读 APFS 挂载，很快。
+    total_files = 0
+    total_bytes = 0
+    for parent, _dirs, names in os.walk(source, followlinks=False):
+        for n in names:
+            try:
+                st = (Path(parent) / n).lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total_files += 1
+                total_bytes += st.st_size
+    print(f'[扫描] 源共 {total_files} 个文件 / {total_bytes / (1 << 30):.1f} GiB '
+          f'(用时{elapsed()})', flush=True)
     files, directories, symlinks = [], [], []
+    done = done_bytes = skipped = copied = 0
     for parent, dirs, names in os.walk(source, followlinks=False,
                                        onerror=lambda err: (_ for _ in ()).throw(err)):
         directory = Path(parent)
@@ -60,10 +133,22 @@ def export_volume(source, output):
             elif stat.S_ISREG(status.st_mode):
                 destination = output / 'files' / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, destination)
-                files.append(dict(metadata, source=str(destination), sha256=sha(destination)))
+                if _already_complete(path, destination):
+                    digest = sha(destination)
+                    skipped += 1
+                else:
+                    copyfile_with_retry(path, destination)
+                    digest = sha(destination)
+                    copied += 1
+                files.append(dict(metadata, source=str(destination), sha256=digest))
+                done += 1
+                done_bytes += status.st_size
+                progress(done, total_files, done_bytes, total_bytes,
+                         skipped, copied, str(relative))
             elif not stat.S_ISDIR(status.st_mode):
                 raise ValueError(f'Unsupported special file in source: {target}')
+    print(f'[完成] {done} 文件 / {done_bytes / (1 << 30):.1f} GiB '
+          f'(新写{copied} 跳过{skipped}) 用时{elapsed()}', flush=True)
     return dict(files=files, directories=directories, symlinks=symlinks,
                 source_root=str(source), bsd_flags_pending=True,
                 metadata_scope='uid/gid/mode/symlink/native BSD flags; ACL/xattrs are not copied')

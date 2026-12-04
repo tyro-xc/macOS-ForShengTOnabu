@@ -83,7 +83,9 @@ def main():
         forward_logs()
         if process.returncode:raise subprocess.CalledProcessError(process.returncode,command)
     def read(*cmd):return subprocess.check_output(list(map(str,cmd)),text=True).strip()
-    if read('xcrun','--sdk','macosx','--show-sdk-version')!='26.5':raise ValueError('Select SDK 26.5; OS target stays macOS 27')
+    def version_parts(v):return tuple(int(x) for x in v.split('.') if x.isdigit())
+    sdk_version=read('xcrun','--sdk','macosx','--show-sdk-version')
+    if version_parts(sdk_version)<(26,5):raise ValueError(f'Need SDK >= 26.5 (OS target stays macOS 27), got {sdk_version}')
     spec=importlib.util.spec_from_file_location('nabu_stage',Path(__file__).with_name('prepare-nabu-m2v27.py'));stage=importlib.util.module_from_spec(spec);spec.loader.exec_module(stage)
     upstream=out/'upstream';upstream.mkdir(exist_ok=True)
     def fetch(name,url,commit):

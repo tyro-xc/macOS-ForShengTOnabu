@@ -17,6 +17,7 @@ bool hardwareDescription(){
 extern "C" bool nabu_touch_publish(IOService *);
 extern "C" bool nabu_power_publish(IOService *);
 extern "C" bool nabu_usb_publish(IOService *);
+extern "C" bool nabu_battery_publish(IOService *);
 extern "C" void nabu_input_start(IOService *platform){
     static unsigned started=0;
     if(!platform || __atomic_exchange_n(&started,1,__ATOMIC_ACQ_REL))return;
@@ -30,5 +31,8 @@ extern "C" void nabu_input_start(IOService *platform){
     enabled=0;
     if(PE_parse_boot_argn("nabu-power-key",&enabled,sizeof(enabled))&&enabled==1)
         IOLog("NABU INPUT: power worker=%u\n",nabu_power_publish(platform));
+    enabled=0;
+    if(PE_parse_boot_argn("nabu-battery",&enabled,sizeof(enabled))&&enabled==1)
+        IOLog("NABU INPUT: battery worker=%u\n",nabu_battery_publish(platform));
     IOLog("NABU INPUT: touch worker=%u\n",nabu_touch_publish(platform));
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the fresh upstream/PAC source on an Intel Mac before driver linkage.
+"""Compile the fresh upstream/PAC source on macOS before driver linkage.
 
 The official bootstrap pass may stop at the final link because its external
 archives do not exist yet. Every kernel translation unit must still succeed.
@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 
@@ -136,7 +137,7 @@ def main():
                 missing.append(str(path))
     report = {"source_compile_passed": not missing, "missing_objects": missing,
               "bootstrap_exit": build_exit, "installable": False,
-              "target": "arm64", "host": "x86_64", "os_build": "26C5035r"}
+              "target": "arm64", "host": platform.machine(), "os_build": "26C5035r"}
     (ctx.work / "bootstrap-verification.json").write_text(json.dumps(report, indent=2) + "\n")
     if missing:
         raise SystemExit("bootstrap file lists contain missing objects")

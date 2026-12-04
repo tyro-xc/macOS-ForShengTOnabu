@@ -16,7 +16,7 @@
     {
       "name": "AdrenoMetal",
       "url": "https://github.com/UniXNU/AdrenoMetal.git",
-      "commit": "cc0a4e8e57d20f4a4698753c2530875f2b10c0ca",
+      "commit": "c9ebd2fb17253996f0a8d835c9ab7c2f740778e1",
       "date": "2026-11-18T16:24:51+08:00"
     }
   ],
@@ -30,7 +30,7 @@
   },
   "hardware_tested": false,
   "userspace": {
-    "adrenometal": "cc0a4e8e57d20f4a4698753c2530875f2b10c0ca",
+    "adrenometal": "c9ebd2fb17253996f0a8d835c9ab7c2f740778e1",
     "metal2vulkan": "46e7cc96a284150bdf19b4a6a7890b0a8bc0ef71",
     "translator_patches": [
       "0063-main-optimizations-on-development-46e7cc96.patch",

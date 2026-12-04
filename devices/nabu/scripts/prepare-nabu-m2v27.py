@@ -8,7 +8,7 @@ import argparse,hashlib,json,shutil,subprocess
 from pathlib import Path
 
 CORE='8542980d02b4d2cc5c32ee3542de1760b2562aac'
-FRONTEND='cc0a4e8e57d20f4a4698753c2530875f2b10c0ca'
+FRONTEND='c9ebd2fb17253996f0a8d835c9ab7c2f740778e1'
 MESA='c823a83e8f373a5c36c2b9ed1d7dc98a4f3360ee'
 
 def main():

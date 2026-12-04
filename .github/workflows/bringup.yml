@@ -33,13 +33,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Require Intel host and report SDK
+      - name: Require macOS host and report SDK
         run: |
-          test "$(uname -m)" = x86_64
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          test "$(uname -m)" = x86_64 -o "$(uname -m)" = arm64
+          # uses active Xcode developer dir (set via xcode-select or DEVELOPER_DIR; SDK >= 26.5)
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
-          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
+          test "$(xcrun --sdk macosx --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
       - name: Build and verify signed standard arm64 boot tools
         run: python3 devices/nabu/scripts/build-boot-tools.py --output out/nabu27-boot-tools
       - uses: actions/upload-artifact@v4
@@ -60,15 +60,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Require Intel host and report SDKs
+      - name: Require macOS host and report SDKs
         run: |
-          test "$(uname -m)" = x86_64
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          test "$(uname -m)" = x86_64 -o "$(uname -m)" = arm64
+          # uses active Xcode developer dir (set via xcode-select or DEVELOPER_DIR; SDK >= 26.5)
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.5
+          test "$(xcrun --sdk iphoneos --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
           xcrun --sdk macosx --show-sdk-version
-          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
+          test "$(xcrun --sdk macosx --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
       - name: Install upstream build tools
         run: |
           brew install cmake ninja unifdef llvm lld dtc
@@ -167,9 +167,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Require Intel host and prepare runtime tools
+      - name: Require macOS host and prepare runtime tools
         run: |
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = x86_64 -o "$(uname -m)" = arm64
           python3 devices/nabu/scripts/install-runtime-tools.py
           python3 -m pip install cryptography
       - name: Select the fresh profile and prepare packed seed tools
@@ -204,8 +204,8 @@ jobs:
           python-version: '3.13'
       - name: Select SDK 26.5 and install public build tools
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
+          # uses active Xcode developer dir (set via xcode-select or DEVELOPER_DIR; SDK >= 26.5)
+          test "$(xcrun --sdk macosx --show-sdk-version | awk -F. '{print ($1>26 || ($1==26 && $2>=5))?0:1}')" = 0
           brew install llvm ninja bison glslang shaderc rustup
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"

@@ -62,6 +62,8 @@ nabu_session_enabled(const char *arguments)
 }
 
 #ifndef NABU_SESSION_HOST_TEST
+#include <stdio.h>
+#include <unistd.h>
 #include "nabu_raw_stacks.h"
 #include <fcntl.h>
 #include <libproc.h>
@@ -100,6 +102,56 @@ nabu_session_directory(void)
         close(directory); return -1;
     }
     return directory;
+}
+
+/* One-shot userland LaunchServices rebuild, distinct from the kernel's
+ * /private/var/ngpu/ls-store-rebuilt-1 marker. The child alarm bounds a hung
+ * lsregister; the marker is written only when lsregister exits 0. */
+static void
+nabu_session_ls_rebuild(void)
+{
+    static const char program[] = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
+    static const char marker[] = "/private/var/ngpu/ls-store-userspace-rebuilt-1";
+    static const char record[] = "exit=0 paths=/System/Applications,/Applications\n";
+    if (!access(marker, F_OK)) {
+        nabu_raw_printf("NABU-RAWSTACK ls-rebuild skip marker_exists=1 complete_not_inferred=1\n");
+        return;
+    }
+    (void)mkdir("/private/var/ngpu", 0755); /* EEXIST is fine. */
+    nabu_raw_printf("NABU-RAWSTACK ls-rebuild begin target=launchservicesd "
+        "program=%.160s args=-f -R /System/Applications /Applications complete_not_inferred=1\n",
+        program);
+    char *arguments[] = {(char *)program, "-f", "-R", "/System/Applications", "/Applications", NULL};
+    pid_t child = fork();
+    if (!child) {
+        alarm(120); /* Child only: the watch alarm remains 1860 s. */
+        execv(program, arguments);
+        _exit(127);
+    }
+    if (child < 0) {
+        nabu_raw_printf("NABU-RAWSTACK ls-rebuild fork errno=%d complete_not_inferred=1\n", errno);
+        return;
+    }
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(child, &status, 0); }
+    while (waited < 0 && errno == EINTR);
+    int code = waited >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    int marker_result = -1;
+    int marker_error = 0;
+    if (code == 0) {
+        FILE *file = fopen(marker, "w");
+        if (!file) marker_error = errno;
+        else {
+            size_t written = fwrite(record, 1, sizeof(record) - 1, file);
+            if (fclose(file)) marker_error = errno;
+            else if (written != sizeof(record) - 1) marker_error = EIO;
+            else marker_result = 0;
+        }
+    }
+    nabu_raw_printf("NABU-RAWSTACK ls-rebuild exit wait=%d status_raw=%d code=%d "
+        "marker=%d marker_errno=%d complete_not_inferred=1\n",
+        waited, status, code, marker_result, marker_error);
 }
 
 static int
@@ -175,6 +227,7 @@ nabu_session_watch(void)
         halt_seconds, halt_seconds != 0);
     uint64_t last_store_poll = 0;
     int store_synced = 0;
+    int ls_rebuild_done = 0;
     const uint64_t duration = UINT64_C(1000000000) * (halt_seconds ? halt_seconds : 1800u);
     for (;;) {
         uint64_t poll_now = nabu_session_clock();
@@ -218,6 +271,11 @@ nabu_session_watch(void)
                             "after_discovery=%s\n", targets[n].name,
                             nabu_session_auth_target(targets[n].name) ?
                             "0,30,90,180,360,540" : "0,120,240,320,480,660");
+                    if (!targets[n].round && !ls_rebuild_done &&
+                        !strcmp(targets[n].name, "launchservicesd")) {
+                        ls_rebuild_done = 1;
+                        nabu_session_ls_rebuild();
+                    }
                     (void)fsync(output);
                     pid_t child = fork();
                     if (!child) {

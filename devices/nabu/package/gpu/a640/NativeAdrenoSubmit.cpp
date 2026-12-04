@@ -3,6 +3,7 @@
 #include "NativeAdrenoScheduler.h"
 #include "AdrenoPM4.h"
 #include "NabuGpuFault.h"
+#include "NativeAdrenoKernelTime.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
@@ -86,6 +87,13 @@ extern "C" {volatile uint32_t native_adreno_fence_wait[8];}
 extern "C" {volatile uint32_t native_adreno_ib_log[4][4+NabuGpuIbHeadWords];volatile uint32_t native_adreno_ib_log_count;
 volatile uint32_t native_adreno_ib_log_words[4],native_adreno_ib_log_status[4];}
 extern "C" {extern uint64_t (*native_adreno_vm_now_us)(void);extern volatile uint32_t native_adreno_method_stats[20][4];}
+/* FRAME-INTERVAL PATCH (offline diagnostic): a640 production-path submit-to-submit intervals.
+ * [0] interval count, [1] sum us, [2] max us, [3] last us,
+ * [4..11] <8.33/<16.67/<25/<33.34/<50/<100/<250/>=250 ms buckets.
+ * CONFLICT MARK: this export block is separate from native_adreno_fence_wait and the
+ * lockless fence-poll patch's counters; keep both blocks if both patches are applied. */
+extern "C" {volatile uint64_t native_adreno_frame_interval[12];}
+static uint64_t frameIntervalPrevUs;
 
 /* Bounded render-path profile for the GPU performance investigation.
  *
@@ -308,6 +316,15 @@ static uint64_t profileLockUs[NativeAdrenoMethodGetResourceBudget+1];
 static uint64_t profileLockMax[NativeAdrenoMethodGetResourceBudget+1];
 static uint64_t profileNow()
 {
+    /* FRAME-INTERVAL CLOCK FIX: NativeAdrenoUserClient::dispatch() rewrites
+     * native_adreno_vm_now_us on every method with a lambda over its last
+     * clock argument.  The scheduler's submitResources() runs outside that
+     * dispatch, so t0 could be 0 and no interval was ever sampled.  Use the
+     * stable production clock here; keep the old pointer only as a fallback. */
+    uint64_t value = 0;
+    if (!NativeAdrenoKernelTime::now_us(nullptr, &value) && value) {
+        return value;
+    }
     return native_adreno_vm_now_us ? native_adreno_vm_now_us() : 0;
 }
 static void profileEnter()
@@ -395,6 +412,24 @@ static uint32_t profileNoteSubmit(uint32_t fence, uint32_t ibCount,
     uint64_t continuous_submit_us=0)
 {
     profileEnter();
+    /* FRAME-INTERVAL PATCH: one submit start -> one interval sample, under profileLock.
+     * CONFLICT MARK: this is the only edit inside profileNoteSubmit(); the lockless
+     * fence-poll patch touches wait()/observeFence()/retireCompleted(), not this function. */
+    const uint64_t frameIntervalNowUs = t0;
+    if (frameIntervalNowUs && frameIntervalPrevUs && frameIntervalNowUs >= frameIntervalPrevUs) {
+        const uint64_t delta = frameIntervalNowUs - frameIntervalPrevUs;
+        ++native_adreno_frame_interval[0];
+        native_adreno_frame_interval[1] += delta;
+        if (delta > native_adreno_frame_interval[2]) {
+            native_adreno_frame_interval[2] = delta;
+        }
+        native_adreno_frame_interval[3] = delta;
+        const unsigned bucket = delta < 8333 ? 0 : delta < 16667 ? 1 : delta < 25000 ? 2 :
+            delta < 33334 ? 3 : delta < 50000 ? 4 : delta < 100000 ? 5 :
+            delta < 250000 ? 6 : 7;
+        ++native_adreno_frame_interval[4 + bucket];
+    }
+    frameIntervalPrevUs = frameIntervalNowUs;  /* a clock step/restart begins a new history */
     uint32_t intervalCalls[6] = {};
     uint32_t intervalUs[6] = {};
     for (unsigned method = 2; method <= 5; ++method) {

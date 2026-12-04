@@ -165,7 +165,13 @@ class Volume:
     def lookup(self, path):
         """Inode number of an absolute path."""
         inode = ROOT_DIR_INO
-        for name in path.strip('/').split('/'):
+        # The volume plan lists the root directory itself as path '/'.
+        # '/'.strip('/') == '' and ''.split('/') == [''], which would look for a
+        # zero-length directory record and fail; the root is ROOT_DIR_INO.
+        parts = [p for p in path.strip('/').split('/') if p]
+        if not parts:
+            return ROOT_DIR_INO
+        for name in parts:
             matches = []
             for key, value in self.records(inode, TYPE_DIR_REC):
                 length = struct.unpack_from('<I', key, 8)[0] & 0x3ff

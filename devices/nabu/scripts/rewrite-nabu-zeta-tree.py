@@ -72,11 +72,20 @@ def main(argv=None):
     p.add_argument('--apple-trust-cache', type=Path, action='append', required=True)
     p.add_argument('--jobs', type=int, default=2)
     a = p.parse_args(argv)
-    require(not a.output.exists() and not a.report.exists(), 'output already exists')
+    require(not a.report.exists(), 'report already exists')
+    if a.output.exists():
+        require(not any(a.output.iterdir()), 'output directory is not empty')
     trusted = load_trust(a.apple_trust_cache)
-    paths, errors = inventory(a.root)
-    a.output.mkdir(parents=True)
-    a.report.with_suffix('.inventory.json').write_text(json.dumps(dict(paths=paths, errors=errors), indent=2) + '\n')
+    inventory_path = a.report.with_suffix('.inventory.json')
+    if inventory_path.exists():
+        saved = json.loads(inventory_path.read_text())
+        paths, errors = saved['paths'], saved['errors']
+        print(f'{a.root.name}: reuse inventory {len(paths)} candidates, {len(errors)} errors', flush=True)
+    else:
+        paths, errors = inventory(a.root)
+        inventory_path.parent.mkdir(parents=True, exist_ok=True)
+        inventory_path.write_text(json.dumps(dict(paths=paths, errors=errors), indent=2) + '\n')
+    a.output.mkdir(parents=True, exist_ok=True)
     def one(names):
         source = a.root / names[0].lstrip('/')
         try:

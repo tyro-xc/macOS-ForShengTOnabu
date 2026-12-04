@@ -28,8 +28,17 @@ public:
         seen_=true;at_=ms;signature_=s.signature();return true;
     }
 };
+// SM8150 USB30_PRIM blocks live at 0xf000; USB30_SEC at 0x10000.
+// QUSB2PHY_SEC_BCR is 0x12004 (not SEC+0x1000: the PHY resets share 0x12000).
+struct UsbCoreOffsets {
+    uint32_t gdsc=0xf004,pollGdsc=0xf008,bcr=0xf000,gpll=0x52000;
+    uint32_t masterRcg=0xf01c,utmiRcg=0xf034;
+    uint32_t branchCfg=0xf010,branchAggre=0xf078,branchNoc=0xf07c;
+    uint32_t branchUtmi=0xf018,branchSleep=0xf014,phyReset=0x12000;
+};
 template<class Io> class Usb2Core {
     Io &io;
+    UsbCoreOffsets o_;
     uint32_t coreId_=0,coreRevision_=0;
     const char *phase_="idle";
     uint32_t failedOffset_=0,failedValue_=0,failedMask_=0,failedExpected_=0;
@@ -60,7 +69,7 @@ template<class Io> class Usb2Core {
         return wait(UsbBlock::Gcc,r,1,0,20000);
     }
 public:
-    explicit Usb2Core(Io &i):io(i){}
+    explicit Usb2Core(Io &i,UsbCoreOffsets o={}):io(i),o_(o){}
     const char *lastPhase() const { return phase_; }
     uint32_t coreId() const { return coreId_; }
     uint32_t coreRevision() const { return coreRevision_; }
@@ -75,18 +84,18 @@ public:
         // usb30_prim_gdsc uses POLL_CFG_GDSCR: +4 bit16, NOT GDSCR bit31.
         // Match gdsc_init: SW ownership, hardware sequencer, 2/8/2 XO waits.
         // Preserve every field outside this domain's sequencing controls.
-        if(!update(B::Gcc,0xf004,0x00fff006,0x00282000))return false;
+        if(!update(B::Gcc,o_.gdsc,0x00fff006,0x00282000))return false;
         phase("GDSC-power-up");
-        if(!update(B::Gcc,0xf004,1,0) || !wait(B::Gcc,0xf008,1u<<16,1u<<16,100000))return false;
+        if(!update(B::Gcc,o_.gdsc,1,0) || !wait(B::Gcc,o_.pollGdsc,1u<<16,1u<<16,100000))return false;
         phase("controller-reset");
-        if(!update(B::Gcc,0xf000,1,1))return false;
+        if(!update(B::Gcc,o_.bcr,1,1))return false;
         io.delayUs(100);
-        if(!update(B::Gcc,0xf000,1,0))return false;
+        if(!update(B::Gcc,o_.bcr,1,0))return false;
         io.delayUs(100);
         // Request the selected RCG parent before waiting on its child clocks.
         // OR only GPLL0's APPS vote; never reprogram/disable a PLL shared by UFS.
         phase("GPLL0-vote");
-        if(!update(B::Gcc,0x52000,1,1))return false;
+        if(!update(B::Gcc,o_.gpll,1,1))return false;
         const uint32_t mode=io.read(B::Gcc,0);
         if(mode&(1u<<20)) {
             if(!wait(B::Gcc,0,1u<<30,1u<<30,20000))return false;
@@ -97,23 +106,23 @@ public:
         }
         phase("RCG-master");
         // GPLL0 600MHz / 3 = 200MHz; CXO 19.2MHz / 1 for Mock UTMI.
-        if(!rcg(0xf01c,0x105))return false;
+        if(!rcg(o_.masterRcg,0x105))return false;
         phase("RCG-UTMI");
-        if(!rcg(0xf034,1))return false;
+        if(!rcg(o_.utmiRcg,1))return false;
         // Enable all prerequisites before polling NoC readiness. Previously the
         // CFG NoC halt loop ran while MASTER, UTMI and SLEEP were still gated.
         // Match the stock clock bulk order; writes preserve firmware fields.
         phase("branch-enable");
-        const uint32_t branches[]={0xf010,0xf078,0xf07c,0xf018,0xf014};
+        const uint32_t branches[]={o_.branchCfg,o_.branchAggre,o_.branchNoc,o_.branchUtmi,o_.branchSleep};
         for(uint32_t off:branches)
             if(!update(B::Gcc,off,1,1))return false;
         phase("branch-ready");
         for(uint32_t off:branches)
             if(!branch(off))return false;
         phase("PHY-reset");
-        if(!update(B::Gcc,0x12000,1,1))return false;
+        if(!update(B::Gcc,o_.phyReset,1,1))return false;
         io.delayUs(150);
-        if(!update(B::Gcc,0x12000,1,0))return false;
+        if(!update(B::Gcc,o_.phyReset,1,0))return false;
         io.delayUs(150);
         return true;
     }

@@ -16,7 +16,7 @@ include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "RamBlock", "G
 
 # USB2, NT36523 and PM8150 are board archives built by build-nabu-input27.py.
 [kernel]
-defconfig = "nabu_macos27_defconfig"
+defconfig = "nabu_macos_defconfig"
 config_fragments = ["arch:configs/common.config", "soc:configs/sm8150.config", "os:configs/macos.config"]
 patch_series = ["device:patches/xnu/architecture.series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
 archives = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "build-libpthread-kernel.py", "component:ShengUfs", "component:RamBlock", "component:AppleKeyStoreState", "component:SoftwareAES", "component:GopFramebuffer", "build-nabu-display27.py"]
@@ -71,7 +71,10 @@ tool = "scripts/build-boot-runtime.py"
 target = "macos27"
 build = "26C5035r"
 data_seed_tool = "scripts/make-macos-data-seed.py"
-data_gib = 8
+# 2026-12-03: unified to 16 GiB. 8 GiB cannot reach the host's ~14.9GB cleanup
+# target -> CacheDelete spins -> pageout/compressor stalls (12-02 A-level finding).
+# Must match assemble-nabu-root27.py --data-gib 16; seed identity includes size.
+data_gib = 16
 skip_setup = true
 boot_shims = true
 # The no-PAuth loader accepts Apple's arm64e ABI v0, while Xcode emits
@@ -90,7 +93,7 @@ confirm_args = ["data-reset=1"]
 unixnu = "../.."
 
 [package.defconfig]
-"macos-27.3-26C5035r" = "nabu_macos27_defconfig"
+"macos-27.3-26C5035r" = "nabu_macos_defconfig"
 
 [firmware]
 config = "nabu"

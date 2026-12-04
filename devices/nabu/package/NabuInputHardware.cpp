@@ -1,3 +1,4 @@
+#include <string.h>
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "NabuInputHardware.h"
 namespace nabu {
@@ -34,8 +35,46 @@ InputError PmicBus::read(uint8_t sid,uint16_t address,uint8_t &value) {
     if(!mapped)return InputError::Geometry;
     IOLockLock(lock);SpmiV5<PmicBus> arb(*this);auto e=arb.read(sid,address,value);IOLockUnlock(lock);return e;
 }
+InputError PmicBus::write(uint8_t sid,uint16_t address,uint8_t value) {
+    if(!mapped)return InputError::Geometry;
+    IOLockLock(lock);SpmiV5<PmicBus> arb(*this);auto e=arb.write(sid,address,value);IOLockUnlock(lock);return e;
+}
 InputError PmicBus::update(uint8_t sid,uint16_t address,uint8_t mask,uint8_t value) {
     if(!mapped)return InputError::Geometry;
     IOLockLock(lock);SpmiV5<PmicBus> arb(*this);auto e=arb.update(sid,address,mask,value);IOLockUnlock(lock);return e;
 }
+// Boot-reset probe entry: reuse this proven, locked PmicBus path instead of
+// mapping the arbiter a second time from the boot-log thread.
+extern "C" int nabu_boot_reset_read_pon(uint8_t *out, char *text, unsigned cap) {
+    if (!pmic().initialize()) {
+        snprintf(text, cap, "pon read refused: PmicBus init failed");
+        return -1;
+    }
+    uint8_t value = 0;
+    InputError e = pmic().read(0, 0x88f, value);  // SID0 PON@0x800 + PON_SOFT_RB_SPARE 0x8f
+    if (e != InputError::Ok) {
+        snprintf(text, cap, "pon read refused: locked v5 read err=%d", (int)e);
+        return -2;
+    }
+    *out = value;
+    snprintf(text, cap, "pon read ok: locked v5 arbiter ppid=008 addr=88f byte=%02x", value);
+    return 0;
+}
+
+extern "C" int nabu_boot_reset_write_pon(uint8_t value, char *text, unsigned cap) {
+    if (!pmic().initialize()) {
+        snprintf(text, cap, "pon write refused: PmicBus init failed");
+        return -1;
+    }
+    InputError e = pmic().update(0, 0x88f, 0xfe, value);  // bits[7:1], preserve bit0
+    if (e != InputError::Ok) {
+        snprintf(text, cap, "pon write refused: locked v5 update err=%d", (int)e);
+        return -2;
+    }
+    uint8_t rb = 0;
+    e = pmic().read(0, 0x88f, rb);
+    snprintf(text, cap, "pon write done: locked v5 update err=%d readback=%02x", (int)e, rb);
+    return e == InputError::Ok && rb == value ? 0 : -3;
+}
+
 }

@@ -1,7 +1,17 @@
+# Reviewed 2026-11-30: the public origin repository of this workspace publishes
+# the exact local soc/sm8150 tree at commit 22fd18ff2ac8ac74c44be9c47e68b5f6c6a14bd0:
+#   tree 2e7319f4019fbbc9c6c26c8929e0c0ea8efb6c4b
+# and every blob (soc.toml, dts/sm8150.dtsi, configs/sm8150.config and
+# patches/xnu/*) matches the local checkout byte-for-byte. The third-party
+# UniXNU-sm8150-common pins f363dcd... and f8bc872... belong to other devices
+# or forks with different blob SHAs and are deliberately not reused here.
+# path selects the SoC subtree inside the shared public repository.
 [[source]]
 name = "sm8150"
 kind = "soc"
-local = "../../soc/sm8150"
+git = "https://github.com/baimaosuki/macOS-ForShengTOnabu.git"
+commit = "22fd18ff2ac8ac74c44be9c47e68b5f6c6a14bd0"
+path = "soc/sm8150"
 
 [[source]]
 name = "ShengUfs"

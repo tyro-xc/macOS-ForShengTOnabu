@@ -25,6 +25,8 @@ extern "C" kern_return_t thread_terminate (thread_t);
 extern "C" {
 volatile uint32_t armcpu_registered = 0;
 volatile uint32_t armcpu_gic_ready = 0;
+char armcpu_spi_rearm_text[192] = "";  // late SPI IPI re-arm readback
+static unsigned gRearmRows = 0;
 volatile uint64_t armcpu_timer_interrupts = 0;
 volatile uint64_t armcpu_ipi_interrupts = 0;
 volatile uint64_t armcpu_ipi_sent = 0;       // SGIs the kernel asked ArmCpu::signalCPU to send
@@ -33,8 +35,12 @@ volatile uint64_t armcpu_ipi_selftest_sent = 0;
 // 3 GICD_TYPER, 4 IGRPMODR0, 5 ICC_PMR_EL1, 6 ICC_IGRPEN1_EL1, 7 ICC_SRE_EL1.
 volatile uint32_t armcpu_gic_boot[8];
 volatile uint32_t armcpu_core_timer[8], armcpu_core_sgi[8];   // per logical core: architectural timer interrupts and SGI 0 taken
-static bool gSpiIpi = false;                // boot-arg armcpu-spi-ipi=1: IPIs are software-pended SPIs 1008+core routed to that core (ICC_SGI1R_EL1 generates nothing on this board)
+volatile uint32_t armcpu_ipi_sent_to[8];    // armcpu-cpu-probe=1: IPI sends counted by target logical core
+volatile uint32_t armcpu_boot_logical = 0;  // armcpu-cpu-probe=1: logical id of the boot CPU
+static bool gSpiIpi = true;                 // default on nabu: SPIs 800..807 stand for IPI to core 0..7 (ICC_SGI1R_EL1 generates nothing on this board); boot-arg armcpu-spi-ipi=0 disables
 static bool gSelfIpi = false;               // boot-arg armcpu-self-ipi=1: every core sends itself SGI 0 from initCPU
+static bool gCpuProbe = false;              // boot-arg armcpu-cpu-probe=1: add identity/IPI fields to the existing stats rows
+static bool gProbeSelftestFired = false;    // armcpu-cpu-probe=1: fire one cross-core SPI IPI per secondary from the first stats row
 volatile uint32_t armcpu_irq_phase = 0,armcpu_irq_id = 1023;
 // IRQ drains (ArmCpu::interrupt takes interrupts until none is pending) that took more than 128, and the most one took. A burst
 // of timer pops is normal under a hypervisor: a vCPU held off its core finds the next deadline rtclock_intr set already past
@@ -143,7 +149,7 @@ OSDefineMetaClassAndStructors (ArmCpu, IOCPU)
 // Redistributor ISENABLER0: the kernel's SGI 0 and virtual timer PPI 27.
 static const uint32_t kSgiPpiEnable = 1U | (1U << 19) | (1U << 27);
 
-static const uint32_t kIpiSpiBase = 1008;   // INTIDs 1008..1015 stand for 'IPI to logical core 0..7'
+static const uint32_t kIpiSpiBase = 800;    // INTIDs 800..807 stand for 'IPI to logical core 0..7'; GIC has only 960 SPIs
 
 static uint32_t read32 (uintptr_t base, unsigned offset)
 {
@@ -155,16 +161,25 @@ static void write32 (uintptr_t base, unsigned offset, uint32_t value)
   *reinterpret_cast<volatile uint32_t *>(base + offset) = value;
 }
 
-// Distributor side of the software IPI of logical core `core`: group 1, edge-triggered, priority 0x80, routed to affinity `aff`, enabled.
+static bool waitClear (uintptr_t base, unsigned offset, uint32_t mask);
+
+// Distributor side of the software IPI of logical core `core`. Use the same
+// disable/RWP-wait/enable sequence as the proven armcpu_spi_attach() path: GICv3
+// drops config writes while RWP is pending or while the interrupt is enabled.
 static void spiIpiConfigure (uintptr_t dist, uint32_t core, uint64_t aff)
 {
   const uint32_t id = kIpiSpiBase + core;
-  write32 (dist, 0x80 + (id / 32) * 4, read32 (dist, 0x80 + (id / 32) * 4) | (1U << (id % 32)));
-  write32 (dist, 0xc00 + (id / 16) * 4, read32 (dist, 0xc00 + (id / 16) * 4) | (2U << ((id % 16) * 2)));
-  write32 (dist, 0x400 + (id / 4) * 4, 0x80808080);
+  const uint32_t word = (id / 32) * 4, bit = 1U << (id % 32);
+  write32 (dist, 0x180 + word, bit);                  // ICENABLER first
+  if (!waitClear (dist, 0, 1U << 31)) { return; }    // GICD_CTLR.RWP
+  write32 (dist, 0x80 + word, read32 (dist, 0x80 + word) | bit); // IGROUPR: group 1
+  *reinterpret_cast<volatile uint8_t *>(dist + 0x400 + id) = 0xa0; // priority
+  const unsigned cfg = 0xc00 + (id / 16) * 4, shift = (id % 16) * 2 + 1;
+  write32 (dist, cfg, (read32 (dist, cfg) & ~(1U << shift)) | (1U << shift)); // edge
   *reinterpret_cast<volatile uint64_t *>(dist + 0x6000 + 8ULL * id) = aff & 0xff00ffffffULL;
   __asm__ volatile ("dsb sy" ::: "memory");
-  write32 (dist, 0x100 + (id / 32) * 4, 1U << (id % 32));
+  if (!waitClear (dist, 0, 1U << 31)) { return; }
+  write32 (dist, 0x100 + word, bit);                  // ISENABLER last
   __asm__ volatile ("dsb sy" ::: "memory");
 }
 
@@ -511,12 +526,15 @@ bool ArmCpu::start (IOService *provider)
   unsigned selfIpi = 0;
   PE_parse_boot_argn ("armcpu-self-ipi", &selfIpi, sizeof (selfIpi));
   gSelfIpi = selfIpi == 1;
-  unsigned spiIpi = 0;
+  unsigned spiIpi = 1;
   PE_parse_boot_argn ("armcpu-spi-ipi", &spiIpi, sizeof (spiIpi));
   gSpiIpi = spiIpi == 1;
   unsigned diagnostic = 0;
   PE_parse_boot_argn("armcpu-diagnostics", &diagnostic, sizeof(diagnostic));
   diagnosePower=diagnostic==1;
+  unsigned cpuProbe = 0;
+  PE_parse_boot_argn ("armcpu-cpu-probe", &cpuProbe, sizeof (cpuProbe));
+  gCpuProbe = cpuProbe == 1;
   unsigned stats = 0;
   PE_parse_boot_argn ("diag", &stats, sizeof (stats));
   __asm__ volatile ("mrs %0, cntfrq_el0" : "=r" (gCounterHz));
@@ -544,6 +562,7 @@ bool ArmCpu::start (IOService *provider)
     uint64_t bootMpidr;
     __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (bootMpidr));
     armcpu_boot_mpidr = static_cast<uint32_t> (bootMpidr);
+    armcpu_boot_logical = logicalId;
     if ((!skipGic && !prepareGic ()) || !IOCPU::start (provider)) { return false; }
   }
   cpuName = OSSymbol::withCStringNoCopy ("ARM architectural boot CPU");
@@ -824,6 +843,9 @@ void ArmCpu::signalCPU (IOCPU *target)
   uint64_t sgi = ((aff & 0xff00000000ULL) << 16) | ((aff & 0xff0000) << 16) |
                  ((aff & 0xff00) << 8) | (1ULL << (aff & 0xff));
   armcpu_ipi_sent = armcpu_ipi_sent + 1;
+  if (gCpuProbe && (peer->logicalId & 7) < ARMCPU_SMP_SLOTS) {
+    armcpu_ipi_sent_to[peer->logicalId & 7] = armcpu_ipi_sent_to[peer->logicalId & 7] + 1;
+  }
   // The kernel's cpu_signal path calls this on the sending core with interrupts masked, so that core's statistics need no lock and
   // nothing runs between the two counter reads. The start-up IPI a core sends itself from initCPU is counted but neither stamped
   // nor timed: the core takes it only when it first unmasks interrupts, which is not a cross-core delay, and on the boot core
@@ -1162,6 +1184,51 @@ extern "C" unsigned armcpu_stats_row (unsigned index, char *row, unsigned size)
         snprintf (row + n, size - n, "version=%x suspend=%d mode=%d", static_cast<uint32_t> (armcpu_psci[1]), armcpu_psci[2], armcpu_psci[3]);
       }
     }
+    if (gCpuProbe) {
+      // One-shot: with gSpiIpi the diagnostic kernel provokes a real cross-core SPI IPI
+      // now that every secondary is up and taking interrupts. The ack lands in `taken`
+      // on the next row, so this does not perturb the counters read above.
+      // XNU re-initialises the GIC after initCPU, clearing our SPI enable/router.
+      // Re-arm for the first 15 boot-log rows (about 30 s), then send one selftest
+      // round. Read back the registers so a silent target can be explained.
+      // v19: fire the one-shot selftest on either IPI path. gSpiIpi gates only the
+      // transport choice inside armcpu_ipi_selftest(); the probe must still run
+      // when armcpu-spi-ipi=0 so the SGI path receives a real cross-core stimulus.
+      if (!gProbeSelftestFired) {
+        if (++gRearmRows <= 15) {
+          if (gDist != 0) {
+            for (unsigned c = 1; c < 8; c++) { spiIpiConfigure (gDist, c, 0x100ULL * c); }
+            const uint32_t en = read32 (gDist, 0x100 + (kIpiSpiBase / 32) * 4);
+            const uint32_t r1 = static_cast<uint32_t> (*reinterpret_cast<volatile uint64_t *>(gDist + 0x6000 + 8ULL * kIpiSpiBase));
+            const uint32_t r7 = static_cast<uint32_t> (*reinterpret_cast<volatile uint64_t *>(gDist + 0x6000 + 8ULL * (kIpiSpiBase + 6)));
+            const uint32_t ctlr = read32 (gDist, 0), typer = read32 (gDist, 4);
+            uint64_t ig = 0;
+            __asm__ volatile ("mrs %0, icc_igrpen1_el1" : "=r" (ig));
+            snprintf (armcpu_spi_rearm_text, sizeof (armcpu_spi_rearm_text),
+                      " | spi rearm %u en=%08x r1=%08x r7=%08x ctlr=%08x typer=%08x ig=%llu",
+                      gRearmRows, en, r1, r7, ctlr, typer, static_cast<unsigned long long> (ig));
+          } else {
+            snprintf (armcpu_spi_rearm_text, sizeof (armcpu_spi_rearm_text), " | spi rearm: no dist");
+          }
+        }
+        if (gRearmRows == 15) {
+          gProbeSelftestFired = true;
+          for (unsigned c = 1; c < 8; c++) {
+            armcpu_ipi_selftest (static_cast<uint64_t> (0x100U * c));
+          }
+        }
+      }
+      const unsigned n0 = static_cast<unsigned> (strnlen (row, size));
+      if (n0 + 1 < size) {
+        snprintf (row + n0, size - n0, " | boot cpu=%u mpidr=%08x timer=%u",
+                  armcpu_boot_logical, armcpu_boot_mpidr,
+                  armcpu_core_timer[armcpu_boot_logical & 7]);
+      }
+        const unsigned n1 = static_cast<unsigned> (strnlen (row, size));
+        if (n1 + 1 < size && gCpuProbe && armcpu_spi_rearm_text[0] != 0) {
+          snprintf (row + n1, size - n1, "%s", armcpu_spi_rearm_text);
+        }
+    }
     return static_cast<unsigned> (strnlen (row, size));
   }
   if (!gStats) { return 0; }
@@ -1197,5 +1264,14 @@ extern "C" unsigned armcpu_stats_row (unsigned index, char *row, unsigned size)
             static_cast<unsigned long long> (core.takenMost[0] * 1000000ULL / hz),
             core.taken[1][0], core.taken[1][1], core.taken[1][2], core.taken[1][3],
             static_cast<unsigned long long> (core.takenMost[1] * 1000000ULL / hz));
+  if (gCpuProbe) {
+    const unsigned n0 = static_cast<unsigned> (strnlen (row, size));
+    if (n0 + 1 < size) {
+      snprintf (row + n0, size - n0, " | entry step=%u mpidr=%08x seen=%08x fail=%x psci=%d | ipi to=%u",
+                armcpu_smp_step[cpu], armcpu_smp_mpidr[cpu], armcpu_smp_seen_mpidr[cpu],
+                armcpu_smp_fail[cpu], static_cast<int> (armcpu_smp_psci_rc[cpu]),
+                armcpu_ipi_sent_to[cpu]);
+    }
+  }
   return static_cast<unsigned> (strnlen (row, size));
 }

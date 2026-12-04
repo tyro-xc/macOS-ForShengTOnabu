@@ -70,6 +70,20 @@ int main(){
  io.store(hid,trb(0x180002000,0x00800008,(1u<<10)|(1u<<5)|1));
  result=route.beforeWrite32(io,0x2004,3);assert(result.ok && result.endpoint==3 && result.patched==1);
  assert(io.get(hid).word[2]==8 && io.get(hid).word[3]==((1u<<10)|(1u<<5)|1));
+ // Native may also select interrupter target 2. It must collapse to ring0
+ // while leaving transfer length/TD size and all TRB control bits intact.
+ const uint64_t t2ring=0x180002000,t0ring=0x180003000;
+ io.store(output+13*64+8,t2ring|1);io.zero(t2ring,32);
+ io.store(t2ring,trb(0x180004000,0x00800008,(7u<<10)|(1u<<5)|1));
+ result=route.beforeWrite32(io,0x2004,13);
+ assert(result.ok && result.endpoint==13 && result.patched==1);
+ assert(io.get(t2ring).word[2]==8 && io.get(t2ring).word[3]==((7u<<10)|(1u<<5)|1));
+ // Target 0 is already the real ring; routing must not rewrite it.
+ io.store(output+14*64+8,t0ring|1);io.zero(t0ring,32);
+ io.store(t0ring,trb(0x180005000,0x00000008,(1u<<10)|1));
+ result=route.beforeWrite32(io,0x2004,14);
+ assert(result.ok && result.endpoint==14 && result.patched==0);
+ assert(io.get(t0ring).word[2]==8 && io.get(t0ring).word[3]==((1u<<10)|1));
  // Multiple segments and a toggle-cycle Link: preserve length/TD-size,
  // follow the link, route Event Data, and stop at the inverse cycle.
  const uint64_t a=0x190000000,b=0x190001000;

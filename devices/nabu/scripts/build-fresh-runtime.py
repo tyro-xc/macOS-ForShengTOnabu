@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a new 27.3 Data seed with upstream tools on an Intel Mac.
+"""Create a new 27.3 Data seed with upstream tools on macOS (Intel or Apple Silicon).
 
 The seed and unattended test account are encrypted for the local recipient
 before artifact upload. No installed or previous Data volume is read.
@@ -28,7 +28,7 @@ def main():
     parser.add_argument('--recipient', type=Path, required=True,
                         help='Your RSA public PEM; its private key must remain local')
     args = parser.parse_args()
-    assert platform.machine() == 'x86_64' and platform.system() == 'Darwin'
+    assert platform.system() == 'Darwin' and platform.machine() in ('x86_64', 'arm64')
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     recipient = args.recipient.read_bytes()
@@ -53,8 +53,11 @@ def main():
     account_file.write_text(json.dumps(account) + '\n')
     account_file.chmod(0o600)
     seed = private / 'data.dbr'
+    # 2026-12-03: 16 GiB to match assemble-nabu-root27.py --data-gib 16 and
+    # board.toml [payload.runtime] data_gib. The seed identity includes size;
+    # an 8 GiB seed against a 16 GiB ROOT makes PersistOverlay reject Data.
     subprocess.run(['sudo', '-n', sys.executable, str(ROOT / 'scripts/make-macos-data-seed.py'),
-                    str(image), str(seed), '--gib', '8', '--skip-setup', '--user-stdin',
+                    str(image), str(seed), '--gib', '16', '--skip-setup', '--user-stdin',
                     '--auto-login', '--volume-uuid', identity],
                    input=json.dumps(account), text=True, check=True)
     # The source runtime builder needs only its script layout and the boot

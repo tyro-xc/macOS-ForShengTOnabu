@@ -1209,8 +1209,22 @@ IOReturn AGXDeviceUserClient::legacyMemoryForType(UInt32 type,IOOptionBits *opti
     return status;
 }
 /* Fence waits as the callers see them (int-147; method 6's own statistics count every poll): [0] waits, [1] us waited in total, [2] pauses
- * taken outside the connection lock, [3] the longest wait in us. */
-extern "C" {volatile uint64_t native_adreno_wait_outer[4];}
+ * taken outside the connection lock, [3] the longest wait in us, [4] polls answered without the connection lock. */
+extern "C" {volatile uint64_t native_adreno_wait_outer[5];}
+/* dd43abd's semantic, adapted to a640's single ring and its existing completionEvent wakeup: while the CP has not reached a fence the
+ * ring's own timestamp word is read with g.lock free; the core's zero-timeout wait runs under g.lock only once the fence has passed or
+ * the caller's deadline is up. A try-lock keeps the read off a contended lock; if it cannot be taken the caller uses the real locked
+ * path so the core still reports the ABI status. observeFence only invalidates and reads the fence page -- it never retires a job. */
+static bool fencePending(uint64_t fence)
+{
+    if(!fence || fence>UINT32_MAX || !g.published || !g.ring || !g.submit ||
+        !g.clock.now_us || g.failed || g.submit->poisoned() || g.ring->poisoned() ||
+        !IOLockTryLock(g.lock))return false;
+    uint32_t observed=0;
+    const bool pending=g.ring->observeFence(uint32_t(fence),nullptr,0,&observed)==NativeAdrenoRingFenceTimeout;
+    IOLockUnlock(g.lock);
+    return pending;
+}
 static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const void *input,size_t input_size,void *output,size_t output_size)
 {
     const uint64_t entered=g.clock.now_us?g.clock.now_us(g.clock.cookie):0;
@@ -1236,7 +1250,7 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
     IOLockUnlock(g.lock);
     IOReturn status;
     uint64_t timeoutNs=0;
-    bool sleepingWait=false;
+    bool sleepingWait=false,unlockedFenceWait=false;
     NativeAdrenoAbiWaitFence legacyPoll{};
     const void *waitInput=input;
     if(method==NativeAdrenoMethodWaitFence && input && input_size==sizeof(legacyPoll)) {
@@ -1245,6 +1259,7 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
         legacyPoll.timeout_ns=0;
         waitInput=&legacyPoll;
         sleepingWait=true;
+        if(g.clock.now_us)unlockedFenceWait=true;
     } else if(method==NativeAdrenoMethodSyncWait && input && input_size==sizeof(NativeAdrenoAbiSyncWait)) {
         timeoutNs=static_cast<const NativeAdrenoAbiSyncWait *>(input)->timeout_ns;
         sleepingWait=true;
@@ -1264,36 +1279,100 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
             nanoseconds_to_absolutetime(timeoutNs,&interval);
             clock_absolutetime_interval_to_deadline(interval,&deadline);
         }
-        IOLockLock(g.lock);
-        for(;;) {
-            status=connection->live_ && !connection->closing_ && !connection->viewTeardownStatus_ && !g.failed?
-                connection->core_->dispatch(method,waitInput,input_size,output,output_size,&g.clock):kIOReturnNotReady;
-            if(status!=kIOReturnTimeout || !timeoutNs) {
-                break;
-            }
-            ++pauses;
-            const int awakened=timeoutNs==UINT64_MAX?
-                IOLockSleep(g.lock,&g.completionEvent,THREAD_ABORTSAFE):
-                IOLockSleepDeadline(g.lock,&g.completionEvent,deadline,THREAD_ABORTSAFE);
-            if(awakened!=THREAD_AWAKENED) {
-                status=kIOReturnAborted;
-                /* The deadline passed without a completion wakeup: poll once more so a
-                 * finished fence is not reported as a timeout when the interrupt is missing. */
-                if(awakened==THREAD_TIMED_OUT) {
+        if(unlockedFenceWait) {
+            /* The ring word is the one the locked zero-timeout wait compares. While it is behind the requested
+             * fence no core dispatch runs under g.lock; the waiter sleeps on completionEvent and re-arms under
+             * g.lock, which is the same lock completionWorker holds when it wakes waiters. */
+            const uint64_t timeoutUs=timeoutNs/1000;
+            uint64_t waited=0,unlocked=0;
+            status=kIOReturnTimeout;
+            for(;;) {
+                waited=g.clock.now_us(g.clock.cookie)-entered;
+                const bool expired=timeoutNs!=UINT64_MAX && waited>=timeoutUs;
+                if(expired || !fencePending(legacyPoll.fence)) {
+                    IOLockLock(g.lock);
                     status=connection->live_ && !connection->closing_ && !connection->viewTeardownStatus_ && !g.failed?
                         connection->core_->dispatch(method,waitInput,input_size,output,output_size,&g.clock):kIOReturnNotReady;
+                    IOLockUnlock(g.lock);
+                    waited=g.clock.now_us(g.clock.cookie)-entered;
+                    if(status!=kIOReturnTimeout || expired || !timeoutNs)break;
+                } else {
+                    ++unlocked;
                 }
-                break;
+                /* Arm under the wakeup lock so a completion between the lock-free read and the sleep cannot
+                 * be lost. A fence that passed in that window is dispatched on the next pass. */
+                IOLockLock(g.lock);
+                if(!connection->live_ || connection->closing_ || connection->viewTeardownStatus_ || g.failed) {
+                    status=kIOReturnNotReady;
+                    IOLockUnlock(g.lock);
+                    break;
+                }
+                uint32_t observed=0;
+                const bool stillPending=g.ring && !g.ring->poisoned() &&
+                    g.ring->observeFence(legacyPoll.fence,nullptr,0,&observed)==NativeAdrenoRingFenceTimeout;
+                if(!stillPending) {
+                    IOLockUnlock(g.lock);
+                    continue;
+                }
+                ++pauses;
+                const int awakened=timeoutNs==UINT64_MAX?
+                    IOLockSleep(g.lock,&g.completionEvent,THREAD_ABORTSAFE):
+                    IOLockSleepDeadline(g.lock,&g.completionEvent,deadline,THREAD_ABORTSAFE);
+                if(awakened!=THREAD_AWAKENED) {
+                    status=kIOReturnAborted;
+                    /* The deadline passed without a completion wakeup: poll once more so a
+                     * finished fence is not reported as a timeout when the interrupt is missing. */
+                    if(awakened==THREAD_TIMED_OUT) {
+                        status=connection->live_ && !connection->closing_ && !connection->viewTeardownStatus_ && !g.failed?
+                            connection->core_->dispatch(method,waitInput,input_size,output,output_size,&g.clock):kIOReturnNotReady;
+                    }
+                    IOLockUnlock(g.lock);
+                    waited=g.clock.now_us(g.clock.cookie)-entered;
+                    break;
+                }
+                IOLockUnlock(g.lock);
             }
+            IOLockLock(g.lock);
+            native_adreno_wait_outer[0]=native_adreno_wait_outer[0]+1;
+            native_adreno_wait_outer[1]=native_adreno_wait_outer[1]+waited;
+            native_adreno_wait_outer[2]=native_adreno_wait_outer[2]+pauses;
+            native_adreno_wait_outer[4]=native_adreno_wait_outer[4]+unlocked;
+            if(waited>native_adreno_wait_outer[3]) {
+                native_adreno_wait_outer[3]=waited;
+            }
+            IOLockUnlock(g.lock);
+        } else {
+            IOLockLock(g.lock);
+            for(;;) {
+                status=connection->live_ && !connection->closing_ && !connection->viewTeardownStatus_ && !g.failed?
+                    connection->core_->dispatch(method,waitInput,input_size,output,output_size,&g.clock):kIOReturnNotReady;
+                if(status!=kIOReturnTimeout || !timeoutNs) {
+                    break;
+                }
+                ++pauses;
+                const int awakened=timeoutNs==UINT64_MAX?
+                    IOLockSleep(g.lock,&g.completionEvent,THREAD_ABORTSAFE):
+                    IOLockSleepDeadline(g.lock,&g.completionEvent,deadline,THREAD_ABORTSAFE);
+                if(awakened!=THREAD_AWAKENED) {
+                    status=kIOReturnAborted;
+                    /* The deadline passed without a completion wakeup: poll once more so a
+                     * finished fence is not reported as a timeout when the interrupt is missing. */
+                    if(awakened==THREAD_TIMED_OUT) {
+                        status=connection->live_ && !connection->closing_ && !connection->viewTeardownStatus_ && !g.failed?
+                            connection->core_->dispatch(method,waitInput,input_size,output,output_size,&g.clock):kIOReturnNotReady;
+                    }
+                    break;
+                }
+            }
+            const uint64_t waited=g.clock.now_us(g.clock.cookie)-entered;
+            native_adreno_wait_outer[0]=native_adreno_wait_outer[0]+1;
+            native_adreno_wait_outer[1]=native_adreno_wait_outer[1]+waited;
+            native_adreno_wait_outer[2]=native_adreno_wait_outer[2]+pauses;
+            if(waited>native_adreno_wait_outer[3]) {
+                native_adreno_wait_outer[3]=waited;
+            }
+            IOLockUnlock(g.lock);
         }
-        const uint64_t waited=g.clock.now_us(g.clock.cookie)-entered;
-        native_adreno_wait_outer[0]=native_adreno_wait_outer[0]+1;
-        native_adreno_wait_outer[1]=native_adreno_wait_outer[1]+waited;
-        native_adreno_wait_outer[2]=native_adreno_wait_outer[2]+pauses;
-        if(waited>native_adreno_wait_outer[3]) {
-            native_adreno_wait_outer[3]=waited;
-        }
-        IOLockUnlock(g.lock);
     } else {
         const uint64_t lockBegan=g.clock.now_us?g.clock.now_us(g.clock.cookie):0;
         IOLockLock(g.lock);
@@ -1999,9 +2078,9 @@ extern "C" void native_adreno_metal_dump_stats(void)
     IOLog("NativeAdrenoMetal: pool_mib=%u pool_bos=%u fallback_bos=%u used_mib=%u peak_mib=%u scattered_bos=%u scattered_spans=%u imported_spans=%u\n",
         native_adreno_pool_stats[0],native_adreno_pool_stats[1],native_adreno_pool_stats[2],native_adreno_pool_stats[3],
         native_adreno_pool_stats[4],native_adreno_pool_stats[5],native_adreno_pool_stats[6],native_adreno_pool_stats[7]);
-    IOLog("NativeAdrenoMetal: import_stage=%u fail_pa=%llx fail_offset=%llx waits=%llu total_us=%llu pauses=%llu longest_us=%llu\n",
+    IOLog("NativeAdrenoMetal: import_stage=%u fail_pa=%llx fail_offset=%llx waits=%llu total_us=%llu pauses=%llu longest_us=%llu unlocked=%llu\n",
         native_adreno_import_stage,native_adreno_import_fail_pa,native_adreno_import_fail_offset,
-        native_adreno_wait_outer[0],native_adreno_wait_outer[1],native_adreno_wait_outer[2],native_adreno_wait_outer[3]);
+        native_adreno_wait_outer[0],native_adreno_wait_outer[1],native_adreno_wait_outer[2],native_adreno_wait_outer[3],native_adreno_wait_outer[4]);
     for(unsigned method=0;method<20;++method) {
         const volatile uint32_t *counts=native_adreno_method_stats[method];
         if(counts[0]) {

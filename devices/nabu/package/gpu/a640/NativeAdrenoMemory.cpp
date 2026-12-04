@@ -662,10 +662,28 @@ IOReturn NativeAdrenoMemory::allocate(size_t bytes,unsigned bits,bool contiguous
     static uint64_t loggedAllocations;
     const uint64_t ordinal=++loggedAllocations;
     int logging=0;PE_parse_boot_argn("log-gpu",&logging,sizeof(logging));
-    if(logging && (ordinal<=8 || (ordinal%64)==0))
-        IOLog("[bo memory] count=%llu bytes=%llu spans=%u WC=%u contiguous=%u prepare_calls=%llu prepare_us=%llu\n",
+    if(logging && (ordinal<=8 || (ordinal%64)==0)) {
+        /* Self-diagnosis (nabu, 2026-12-01): the per-BO prepare cost is ~390 us and
+         * prepare_calls tracks the allocation ordinal exactly, i.e. the backing
+         * reuse cache appears to miss every time. Publish the cache counters on
+         * this existing row so one boot tells us which reject reason owns it.
+         * Volatile counters only; no locks and no allocation-path change. */
+        IOLog("[bo memory] count=%llu bytes=%llu spans=%u WC=%u contiguous=%u prepare_calls=%llu prepare_us=%llu"
+              " bc_hit=%llu bc_miss=%llu bc_put=%llu bc_rej=%llu bc_pressure=%llu"
+              " rej_pooled=%llu rej_pressure=%llu rej_busy=%llu rej_quarant=%llu rej_nospans=%llu rej_imported=%llu rej_noslot=%llu\n",
             ordinal,(uint64_t)bytes,(unsigned)storage_.span_count,write_combined,contiguous,
-            native_adreno_memory_stage_stats[MemoryPrepare][0],native_adreno_memory_stage_stats[MemoryPrepare][1]);
+            native_adreno_memory_stage_stats[MemoryPrepare][0],native_adreno_memory_stage_stats[MemoryPrepare][1],
+            native_adreno_backing_cache_stats[0],native_adreno_backing_cache_stats[1],
+            native_adreno_backing_cache_stats[2],native_adreno_backing_cache_stats[4],
+            native_adreno_backing_cache_stats[8],
+            memory_diagnostics.insert_reject[BackingRejectPooled],
+            memory_diagnostics.insert_reject[BackingRejectPressure],
+            memory_diagnostics.insert_reject[BackingRejectBusy],
+            memory_diagnostics.insert_reject[BackingRejectQuarantined],
+            memory_diagnostics.insert_reject[BackingRejectNoSpans],
+            memory_diagnostics.insert_reject[BackingRejectImported],
+            memory_diagnostics.insert_reject[BackingRejectNoSlot]);
+    }
     }
     return kIOReturnSuccess;
 

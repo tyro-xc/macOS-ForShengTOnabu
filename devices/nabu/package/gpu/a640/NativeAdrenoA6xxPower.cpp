@@ -332,6 +332,19 @@ IOReturn NativeAdrenoA6xxPower::buildTables()
             names[index], resources[index].address, resources[index].length,
             little32(resources[index].auxiliary));
     }
+    /* Read-only one-shot dump. iPadOS GPU365 selects 675000 kHz, while this
+     * port currently enables only the common OPPs through 585000 kHz. Print
+     * the live ARC tables so a 675 MHz level can be identified from the
+     * board's own command-db instead of guessing an arcLevel. No vote, no
+     * register write, and no behavior change here. */
+    for (unsigned index = 0; index < 3; ++index) {
+        const Resource &resource = resources[index];
+        IOLog("NativeAdrenoA6xx: ARC table %s bytes=%u levels=", names[index], resource.length);
+        for (unsigned byte = 0; byte + 1 < resource.length; byte += 2) {
+            IOLog("%s%u", byte ? "," : "", little16(resource.auxiliary + byte));
+        }
+        IOLog("\n");
+    }
 
     tables_ = {};
     tables_.gpuLevel=nabuGpuOppIndex(requestedKhz_);

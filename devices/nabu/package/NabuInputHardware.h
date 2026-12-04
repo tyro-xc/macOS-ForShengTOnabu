@@ -41,6 +41,7 @@ public:
     void writeChannel(bool wr,unsigned off,uint32_t v){(wr?channels:observer).write(off,v);}
     void delayUs(unsigned us){IODelay(us);}
     InputError read(uint8_t sid,uint16_t address,uint8_t &value);
+    InputError write(uint8_t sid,uint16_t address,uint8_t value);
     InputError update(uint8_t sid,uint16_t address,uint8_t mask,uint8_t value);
 };
 PmicBus &pmic();

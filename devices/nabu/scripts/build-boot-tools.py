@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build signed Nabu boot tools on Intel macOS, independently of Data seeds."""
+"""Build signed Nabu boot tools on macOS (Intel or Apple Silicon), independently of Data seeds."""
 import argparse
 import hashlib
 import importlib.util
@@ -20,8 +20,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'x86_64'):
-        raise SystemExit('requires an Intel macOS build host')
+    if platform.system() != 'Darwin' or platform.machine() not in ('x86_64', 'arm64'):
+        raise SystemExit('requires a macOS build host (Intel or Apple Silicon)')
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     board = tomllib.loads((ROOT / 'devices/nabu/board.toml').read_text())

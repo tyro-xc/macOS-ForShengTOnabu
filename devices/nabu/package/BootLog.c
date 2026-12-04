@@ -171,6 +171,9 @@ extern volatile uint32_t native_adreno_unstick[15] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_fence_pending[8] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_wptr_fence[4] __attribute__((weak_import));
 extern volatile uint64_t native_adreno_wait_outer[5] __attribute__((weak_import));
+// Frame-interval patch: GPU submit-to-submit histogram from NativeAdrenoSubmit.cpp; NabuTouch.cpp's cumulative scan/report counts.
+extern volatile uint64_t native_adreno_frame_interval[12] __attribute__((weak_import));
+extern volatile uint32_t nabu_touch_stats[8] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_export_stats[4] __attribute__((weak_import));
 extern volatile int32_t native_touch_strokes[16][7] __attribute__((weak_import));
 extern volatile uint32_t native_touch_stroke_count __attribute__((weak_import));
@@ -335,6 +338,18 @@ extern volatile uint32_t native_adreno_client_stats[5][6] __attribute__((weak_im
 extern volatile uint32_t native_adreno_client_bytes[5][2] __attribute__((weak_import));
 struct native_adreno_asker_record {char name[20]; uint32_t reads;};
 extern struct native_adreno_asker_record native_adreno_metal_askers[12] __attribute__((weak_import));
+// GPU Metal plugin init progress (NativeAdrenoPublish.cpp). Layout must match struct NativeAdrenoMetalDiag exactly.
+struct native_adreno_metal_diag_view {
+    uint32_t opens, busy, bad, closes, reports, property_reads, foreign_opens, foreign_type, name_reads, calls, last_selector, last_status, ext_entries, ext_selector, ext_status, ext_in, ext_out, tunnel_calls, probes, sel_bits[8], mb_maps, mb_calls, marks_total, marks[16], chk_macf, chk_res, chk_type, type_pass_lo, type_pass_hi, attach_status, inflight, inflight_since_calls, forced_unmaps;
+    char opener[3][17];
+    char reader[3][17];
+    char name_reader[17];
+    char starter[3][17];
+    char report[64];
+    char report2[64];
+    uint32_t grants;
+};
+extern struct native_adreno_metal_diag_view native_adreno_metal_diag __attribute__((weak_import));
 extern char native_gpu_coherence_row[120] __attribute__((weak_import));
 extern char native_gpu_walk_row[80] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_walk_coherent[3] __attribute__((weak_import));
@@ -1138,6 +1153,86 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     }
     at = put(out, at, cap, row, sizeof row);
   }
+  // Frame-interval patch: the a640 submit path's own interval histogram. This is submit-to-submit
+  // cadence, not a display-present timestamp; read it with [frame present] and [swap timeline].
+  // Raw line is unconditional (under log_gpu_on) so a zero producer count is distinguishable
+  // from a broken weak-symbol binding or a truncated slot.
+  if (log_gpu_on && &native_adreno_frame_interval) {
+    const volatile uint64_t *v = native_adreno_frame_interval;
+    char row[240];
+    int n = snprintf(row, sizeof row,
+             "[frame raw] n=%llu sum=%llu max=%llu last=%llu buckets %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+             (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2], (unsigned long long)v[3],
+             (unsigned long long)v[4], (unsigned long long)v[5], (unsigned long long)v[6], (unsigned long long)v[7],
+             (unsigned long long)v[8], (unsigned long long)v[9], (unsigned long long)v[10], (unsigned long long)v[11]);
+    if (n > 0 && (size_t)n < sizeof row) at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_gpu_on && &native_adreno_frame_interval && native_adreno_frame_interval[0]) {
+    const volatile uint64_t *v = native_adreno_frame_interval;
+    char row[320];
+    int n = snprintf(row, sizeof row,
+             "[frame interval] n=%llu mean=%lluus max=%lluus last=%lluus buckets <8.3/<16.7/<25/<33.4/<50/<100/<250/>=250ms",
+             (unsigned long long)v[0], (unsigned long long)(v[1] / v[0]),
+             (unsigned long long)v[2], (unsigned long long)v[3]);
+    for (unsigned b = 0; b < 8 && n > 0 && (size_t)n + 24 < sizeof row; ++b)
+      n += snprintf(row + n, sizeof row - (size_t)n, "%s%llu", b ? "/" : " ", (unsigned long long)v[4 + b]);
+    if (n > 0 && (size_t)n < sizeof row) at = put(out, at, cap, row, sizeof row);
+  }
+  // Presented-frame intervals from the display's last 40 accepted swaps (the same data as [swap timeline]):
+  // count, mean/max gap and how many gaps cross the 60/30/20 Hz drop thresholds.
+  if (log_display_on && &native_legacy_swap_timeline) {
+    static char swaps[4096];
+    if (native_legacy_swap_timeline(swaps, sizeof swaps)) {
+      uint64_t n = 0, sum = 0, max = 0;
+      uint32_t over16 = 0, over33 = 0, over50 = 0;
+      for (char *line = swaps; *line;) {
+        char *end = strchr(line, '\n');
+        if (end) *end = 0;
+        const char *gap = 0;
+        for (const char *p = line; p[0] && p[1]; ++p) {
+          if (p[0] == ' ' && p[1] == '+') { gap = p + 2; break; }
+        }
+        if (gap) {
+          uint64_t ms = 0;
+          while (*gap >= '0' && *gap <= '9') {ms = ms * 10 + (uint64_t)(*gap - '0'); ++gap;}
+          if (ms) {
+            ++n; sum += ms;
+            if (ms > max) max = ms;
+            if (ms > 16) ++over16;
+            if (ms > 33) ++over33;
+            if (ms > 50) ++over50;
+          }
+        }
+        if (!end) break;
+        line = end + 1;
+      }
+      if (n) {
+        char row[220];
+        snprintf(row, sizeof row, "[frame present] swaps=%llu mean=%llums max=%llums >16ms=%u >33ms=%u >50ms=%u (last 40 accepted swaps)",
+                 (unsigned long long)n, (unsigned long long)(sum / n), (unsigned long long)max, over16, over33, over50);
+        at = put(out, at, cap, row, sizeof row);
+      }
+    }
+  }
+  // NabuTouch.cpp publishes only cumulative counts: [1] frames read, [4] HID reports sent. The
+  // per-round difference gives the mean scan/report interval for this 2 s slot (not a per-report
+  // histogram); a full report-interval histogram would need a producer hook in NabuTouch.cpp.
+  if (&nabu_touch_stats && nabu_touch_stats[1]) {
+    static uint32_t touch_prev_frames, touch_prev_reports, touch_seen;
+    static unsigned touch_prev_now;
+    const uint32_t frames = nabu_touch_stats[1], reports = nabu_touch_stats[4];
+    if (touch_seen && now > touch_prev_now) {
+      const uint32_t df = frames >= touch_prev_frames ? frames - touch_prev_frames : 0;
+      const uint32_t dr = reports >= touch_prev_reports ? reports - touch_prev_reports : 0;
+      const uint64_t elapsed_us = (uint64_t)(now - touch_prev_now) * 1000000ULL;
+      char row[200];
+      snprintf(row, sizeof row, "[touch interval] slot=%ums scans=%u/%lluus reports=%u/%lluus | total scans=%u reports=%u",
+               (unsigned)((now - touch_prev_now) * 1000), df, df ? (unsigned long long)(elapsed_us / df) : 0ULL,
+               dr, dr ? (unsigned long long)(elapsed_us / dr) : 0ULL, frames, reports);
+      at = put(out, at, cap, row, sizeof row);
+    }
+    touch_prev_frames = frames; touch_prev_reports = reports; touch_prev_now = now; touch_seen = 1;
+  }
   if (log_gpu_on && (&native_adreno_vm_phase_us && (native_adreno_vm_phase_us[0][0] || native_adreno_vm_phase_us[1][0]))) {
     char row[170];
     for (unsigned k = 0; k < 2; ++k) {
@@ -1430,6 +1525,34 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     for (unsigned i = 0; i < 12 && native_adreno_metal_askers[i].name[0] && used < sizeof row; ++i)
       used += (size_t)snprintf(row + used, sizeof row - used, " %.19s:%u", native_adreno_metal_askers[i].name, native_adreno_metal_askers[i].reads);
     at = put(out, at, cap, row, sizeof row);
+  }
+  // Metal plugin init progress: which step the render server's plugin reached (0x6800 entered, 0x6801 turnip, 0x6802 device,
+  // 0x68f1 no turnip, 0x68f2 no device) and which processes started/opened it. Decisive for "MTLCopyAllDevices count=0".
+  if (log_gpu_on && (&native_adreno_metal_diag)) {
+    char row[400];
+    size_t used = (size_t)snprintf(row, sizeof row, "[metal diag] marks=%u/%u mb=%u calls=%u name=%s",
+      native_adreno_metal_diag.marks_total, native_adreno_metal_diag.marks[0],
+      native_adreno_metal_diag.mb_calls, native_adreno_metal_diag.calls,
+      native_adreno_metal_diag.name_reader[0] ? native_adreno_metal_diag.name_reader : "-");
+    for (unsigned i = 0; i < 16 && native_adreno_metal_diag.marks[i] && used < sizeof row; ++i)
+      used += (size_t)snprintf(row + used, sizeof row - used, " %x", native_adreno_metal_diag.marks[i]);
+    at = put(out, at, cap, row, sizeof row);
+    used = (size_t)snprintf(row, sizeof row, "[metal start]");
+    for (unsigned i = 0; i < 3 && native_adreno_metal_diag.starter[i][0] && used < sizeof row; ++i)
+      used += (size_t)snprintf(row + used, sizeof row - used, " %.16s", native_adreno_metal_diag.starter[i]);
+    at = put(out, at, cap, row, sizeof row);
+    used = (size_t)snprintf(row, sizeof row, "[metal open]");
+    for (unsigned i = 0; i < 3 && native_adreno_metal_diag.opener[i][0] && used < sizeof row; ++i)
+      used += (size_t)snprintf(row + used, sizeof row - used, " %.16s", native_adreno_metal_diag.opener[i]);
+    at = put(out, at, cap, row, sizeof row);
+    if (native_adreno_metal_diag.report[0]) {
+      snprintf(row, sizeof row, "[metal report] %.63s", native_adreno_metal_diag.report);
+      at = put(out, at, cap, row, sizeof row);
+    }
+    if (native_adreno_metal_diag.report2[0]) {
+      snprintf(row, sizeof row, "[metal report2] %.63s", native_adreno_metal_diag.report2);
+      at = put(out, at, cap, row, sizeof row);
+    }
   }
   // The IO-coherence proof (GpuPowerProbe coherenceProbe) and the maintenance passes it saved: map, unmap, submission, completion.
   if (log_gpu_on && (&native_gpu_coherence_row && native_gpu_coherence_row[0])) {

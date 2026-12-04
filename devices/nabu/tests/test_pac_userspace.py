@@ -188,7 +188,9 @@ int main(void) {
         common = r'''
 #include <assert.h>
 #include <stdbool.h>
+#ifndef __unused
 #define __unused __attribute__((unused))
+#endif
 #define __arm64__ 1
 #define CPU_ARCH_ABI64 0x1000000
 #define CPU_TYPE_ARM64 0x100000c
@@ -229,7 +231,9 @@ int main(void) {{
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
+#ifndef __unused
 #define __unused __attribute__((unused))
+#endif
 #define NABU_ARM64E_COMPAT 1
 #define CONFIG_SPTM 0
 #define KERN_SUCCESS 0

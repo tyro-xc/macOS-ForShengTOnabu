@@ -105,6 +105,18 @@ def build(root,out,compile_cpp,run,llvm,triple,sdk,macho):
         late_object(obj,late,macho,f'__GLOBAL__sub_I_{source}.cpp')
         objects.append(late)
         report[source]=dict(slots=len(abi['slots']),owned_slots=own,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    # Battery (v38): reintroduces NabuBattery : IOPMPowerSource with
+    # OSDefineMetaClassAndStructors, so the object DOES have a __mod_init_func
+    # class initializer again. Stage it as a late_object (like the other kits) so
+    # the initializer is exported and can be invoked explicitly before the first
+    # allocation; otherwise the gMetaClass never registers and OSTypeAlloc fails.
+    # It still also exports nabu_battery_publish(), called from NabuInputStart.cpp.
+    for source in ['NabuBattery']:
+        path=root/'kits/nabu'/(source+'.cpp');obj=out/(source+'.o')
+        compile_cpp(path,obj,extra=['-I',str(out),'-fno-c++-static-destructors','-Wno-unused-variable'])
+        late=out/(source+'.late.o')
+        late_object(obj,late,macho,f'__GLOBAL__sub_I_{source}.cpp')
+        objects.append(late)
     for source in ['NabuInputHardware','NabuInputStart']:
         obj=out/(source+'.o');compile_cpp(root/'kits/nabu'/(source+'.cpp'),obj,extra=['-I',str(out),'-fno-c++-static-destructors']);objects.append(obj)
     text='.text\n.p2align 2\n';addresses=''

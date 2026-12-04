@@ -2,10 +2,10 @@ Install the existing signed macOS Shader Cache app at its compiled /Applications
 Only this app prefix joins the Data-volume destinations; bootshim files retain their paths.
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8626,8 +8626,12 @@
- 		 * replaced on a later boot. */
+@@ -8628,8 +8628,12 @@
  		const bool bundle_file = !strncmp(name, "GPUBundles/", sizeof("GPUBundles/") - 1);
- 		const bool library_file = bundle_file || !strncmp(name, "Library/", sizeof("Library/") - 1);
+ 		const bool library_file = bundle_file || !strncmp(name, "Library/", sizeof("Library/") - 1) ||
+ 		    !strncmp(name, "Applications/", sizeof("Applications/") - 1);
 -		snprintf(path, sizeof(path), bundle_file ? "/Library/%s" : library_file ? "/%s" : "/private/var/ngpu/%s", name);
 -		vfs_context_t file_ctx = library_file ? vfs_context_kernel() : ctx;
 +		/* The CI-signed registration tool and its LaunchAgent both use this path.

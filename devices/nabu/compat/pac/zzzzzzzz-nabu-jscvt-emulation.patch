@@ -1,0 +1,86 @@
+--- a/osfmk/arm64/nabu_v82_emul.c
++++ b/osfmk/arm64/nabu_v82_emul.c
+@@ -603,6 +603,45 @@
+ nabu_v82_speculation_barrier(void)
+ {
+ 	__asm__ volatile("dsb sy\n\tisb" ::: "memory");
++}
++
++/*
++ * FEAT_JSCVT FJCVTZS Wd, Dn.  Kryo 485 (Armv8.2-A) has no FEAT_JSCVT, but the
++ * Apple 27.3 user collection emits it, so every such site reaches this hook as
++ * an EL0 undefined-instruction trap.  Encoding 1 E 11110 01 1 1 11111 0 0 0
++ * nnnnn ddddd: base 0x1e7e0000 under mask 0xfffffc00.
++ *
++ * Arm ARM semantics: the integer value when the operand is exactly an integer,
++ * otherwise trunc(value) + 2^32 truncated to 32 bits, so one instruction tells
++ * the caller "was an integer" from "had a fraction".  FPSR.NC (bit 4) records
++ * the discarded fraction.  Non-finite input is refused rather than reproducing
++ * the architecture's undefined-conversion result.
++ */
++static bool
++nabu_v82_fjcvtzs(uint32_t insn, const arm_neon_saved_state64_t *ns,
++    uint64_t *result, bool *inexact)
++{
++	union { uint64_t bits; double value; } src;
++	int64_t truncated;
++
++	src.bits = (uint64_t)ns->v.q[(insn >> 5) & 0x1fU];         /* Dn is the low half */
++	if (((src.bits >> 52) & 0x7ffU) == 0x7ffU) {
++		return false;                                        /* NaN or infinity */
++	}
++	if (src.value >= 9223372036854775808.0 || src.value <= -9223372036854775808.0) {
++		*result = 0;
++		*inexact = true;
++		return true;
++	}
++	truncated = (int64_t)src.value;                          /* toward zero */
++	if ((double)truncated == src.value) {
++		*inexact = false;
++		*result = (uint32_t)(uint64_t)truncated;
++	} else {
++		*inexact = true;
++		*result = (uint32_t)((uint64_t)truncated + 0x100000000ULL);
++	}
++	return true;
+ }
+ 
+ bool
+@@ -654,6 +693,37 @@
+ 			return true;
+ 		}
+ 	}
++	/*
++	 * FEAT_JSCVT is absent on SM8150 and the user collection emits FJCVTZS,
++	 * which otherwise killed Finder, dasd and osascript in a restart loop.
++	 */
++	if (from_user && (insn & 0xfffffc00U) == 0x1e7e0000U) {
++		uint64_t jscvt_result = 0;
++		bool jscvt_inexact = false;
++
++		if (nabu_v82_fjcvtzs(insn, cns, &jscvt_result, &jscvt_inexact)) {
++			unsigned int rt = insn & 0x1fU;
++
++			if (rt == 29) {
++				ss->fp = jscvt_result;
++			} else if (rt == 30) {
++				ss->lr = jscvt_result;
++			} else if (rt != 31) {                            /* XZR discards */
++				ss->x[rt] = jscvt_result;
++			}
++			if (jscvt_inexact) {
++				ns->fpsr |= 0x10U;                             /* FPSR.NC */
++			}
++			if (__improbable(!nabu_v82_emul_reported_emulated)) {
++				nabu_v82_emul_reported_emulated = true;
++				printf("nabu: v82 emul: fjcvtzs at pc 0x%llx in user mode, "
++				    "esr 0x%llx\n", pc, esr);
++			}
++			set_saved_state_pc(state, pc + NABU_V82_INSN_SIZE);
++			return true;
++		}
++	}
++
+ 	/* zeta ABI: PAC/AUT/XPAC preserve the ordinary pointer. This must
+ 	 * run before vector crypto and must not fall back for invalid PAC forms. */
+ 	if (nabu_nopac_opcode(insn)) {

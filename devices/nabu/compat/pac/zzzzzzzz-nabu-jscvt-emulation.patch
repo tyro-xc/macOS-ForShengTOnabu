@@ -48,13 +48,17 @@
  }
  
  bool
-@@ -654,6 +695,37 @@
- 			return true;
- 		}
- 	}
+@@ -639,5 +680,40 @@
+ 	cns = &context->ns.ns_64;
+ 	ns = neon_state64(&context->ns);
+ 
 +	/*
-+	 * FEAT_JSCVT is absent on SM8150 and the user collection emits FJCVTZS,
-+	 * which otherwise killed Finder, dasd and osascript in a restart loop.
++	 * FEAT_JSCVT is absent on SM8150 and the user collection emits FJCVTZS.
++	 * This MUST run before every other decode: the compiler places later
++	 * branches (PAC/BLR/LDRAA/zeta) ahead of any check appended at the tail,
++	 * so an appended check is unreachable for 0x1e7e000a once an earlier
++	 * branch chain jumps past it.  Checking immediately after the state
++	 * snapshot guarantees the trap is caught on every path.
 +	 */
 +	if (from_user && (insn & 0xfffffc00U) == 0x1e7e0000U) {
 +		uint64_t jscvt_result = 0;
@@ -83,6 +87,5 @@
 +		}
 +	}
 +
- 	/* zeta ABI: PAC/AUT/XPAC preserve the ordinary pointer. This must
- 	 * run before vector crypto and must not fall back for invalid PAC forms. */
- 	if (nabu_nopac_opcode(insn)) {
+ 	/* No DIT hardware exists on NABU: expose its effective disabled state,
+ 	 * not a software flag that falsely promises data-independent timing. */

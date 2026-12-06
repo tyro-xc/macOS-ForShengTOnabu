@@ -71,8 +71,8 @@
 +			if (jscvt_inexact) {
 +				ns->fpsr |= 0x10U;                             /* FPSR.NC */
 +			}
-+			if (__improbable(!nabu_v82_emul_reported_emulated)) {
-+				nabu_v82_emul_reported_emulated = true;
++			if (__improbable(!nabu_v82_emul_reported_unsupported)) {
++				nabu_v82_emul_reported_unsupported = true;
 +				printf("nabu: v82 emul: fjcvtzs at pc 0x%llx in user mode, "
 +				    "esr 0x%llx\n", pc, esr);
 +			}

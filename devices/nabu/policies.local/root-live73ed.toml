@@ -1,6 +1,6 @@
 [root]
 os_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
-os_image_sha256 = "07d8759f50e6d6ff58c10150b2b2d6990779eb5be03851cae6b11043e15d39ba"
+os_image_sha256 = "f93b90c2462ea057cb915ae39c727a565949e459ba9ce27b06a8eefc38d69bd3"
 systemos_volume_uuid = "6678E466-2F88-4C56-9408-DC7361BAA0BA"
 systemos_image_sha256 = "6b17cee20e7068cb928c462c0a27f5b68e4529c50eabe96c4bbfea530c45dbaa"
 app_volume_uuid = "F2AEA010-C8EB-4AF8-92A9-4B90781CD668"

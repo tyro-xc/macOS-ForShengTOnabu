@@ -1,6 +1,6 @@
 --- a/osfmk/arm64/nabu_v82_emul.c
 +++ b/osfmk/arm64/nabu_v82_emul.c
-@@ -603,6 +603,45 @@
+@@ -603,6 +603,47 @@
  nabu_v82_speculation_barrier(void)
  {
  	__asm__ volatile("dsb sy\n\tisb" ::: "memory");
@@ -15,8 +15,8 @@
 + * Arm ARM semantics: the integer value when the operand is exactly an integer,
 + * otherwise trunc(value) + 2^32 truncated to 32 bits, so one instruction tells
 + * the caller "was an integer" from "had a fraction".  FPSR.NC (bit 4) records
-+ * the discarded fraction.  Non-finite input is refused rather than reproducing
-+ * the architecture's undefined-conversion result.
++ * the discarded fraction.  Non-finite input yields zero with FPSR.NC set so
++ * the trap never escapes to kill the calling process.
 + */
 +static bool
 +nabu_v82_fjcvtzs(uint32_t insn, const arm_neon_saved_state64_t *ns,
@@ -27,7 +27,9 @@
 +
 +	src.bits = (uint64_t)ns->v.q[(insn >> 5) & 0x1fU];         /* Dn is the low half */
 +	if (((src.bits >> 52) & 0x7ffU) == 0x7ffU) {
-+		return false;                                        /* NaN or infinity */
++		*result = 0;                                          /* NaN/infinity: defined */
++		*inexact = true;
++		return true;
 +	}
 +	if (src.value >= 9223372036854775808.0 || src.value <= -9223372036854775808.0) {
 +		*result = 0;
@@ -46,7 +48,7 @@
  }
  
  bool
-@@ -654,6 +693,37 @@
+@@ -654,6 +695,37 @@
  			return true;
  		}
  	}

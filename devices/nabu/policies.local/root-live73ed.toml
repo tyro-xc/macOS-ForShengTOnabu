@@ -1,0 +1,10 @@
+[root]
+os_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
+os_image_sha256 = "07d8759f50e6d6ff58c10150b2b2d6990779eb5be03851cae6b11043e15d39ba"
+systemos_volume_uuid = "6678E466-2F88-4C56-9408-DC7361BAA0BA"
+systemos_image_sha256 = "6b17cee20e7068cb928c462c0a27f5b68e4529c50eabe96c4bbfea530c45dbaa"
+app_volume_uuid = "F2AEA010-C8EB-4AF8-92A9-4B90781CD668"
+app_image_sha256 = "3d9eb876fdd9149d30fc8f5bd9a948f6873373cf9d031f9b33f02ecaaadb4b09"
+
+[payload]
+text_fixups = ["dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5", "dyld_shared_cache_arm64e.03,5b51d00,7f2303d5f44fbea9,000080d2c0035fd6", "dyld_shared_cache_arm64e.03,5b4263c,7f2303d5f657bda9,000080d2c0035fd6", "dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a", "dyld_shared_cache_arm64e.01,24dfd5c,ff4302d1f65706a9,ff2303d5c0035fd6", "dyld_shared_cache_arm64e.01,26cde70,f40300aa,140a80d2", "dyld_shared_cache_arm64e.03,28bb658,ce674e95,00008052", "dyld_shared_cache_arm64e.03,6cf7304,fb214094,00008052", "dyld_shared_cache_arm64e.03,239d0ec,a1ab6595,00008052", "dyld_shared_cache_arm64e.03,5c3685c,a00180524039a672010080d2020080d2,68ca42f9c800e037e00313aa010080d2", "dyld_shared_cache_arm64e.03,5c3686c,030080d2040080d28ffd8294,e1a5ff971f2003d51f2003d5"]

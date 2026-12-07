@@ -48,10 +48,26 @@
  }
  
  bool
-@@ -639,5 +680,40 @@
+@@ -639,5 +680,56 @@
  	cns = &context->ns.ns_64;
  	ns = neon_state64(&context->ns);
  
++	/* DIAG-v3: one-shot trace proving the real trap reaches this hook. */
++	{
++		static unsigned int diag_n = 0;
++		if (diag_n < 8) {
++			diag_n++;
++			printf("NABU-DIAG-JSCVT-v3 n=%u ec=0x%x esr=0x%llx "
++			    "cpsr=0x%llx pc=0x%llx user=%d insn=0x%08x "
++			    "en=%d mask=%d\n", diag_n, (unsigned int)ESR_EC(esr),
++			    (unsigned long long)esr,
++			    (unsigned long long)get_saved_state_cpsr(state),
++			    (unsigned long long)pc, from_user ? 1 : 0,
++			    (unsigned int)insn, nabu_v82_emul_is_enabled() ? 1 : 0,
++			    (insn & 0xfffffc00U) == 0x1e7e0000U ? 1 : 0);
++		}
++	}
++
 +	/*
 +	 * FEAT_JSCVT is absent on SM8150 and the user collection emits FJCVTZS.
 +	 * This MUST run before every other decode: the compiler places later

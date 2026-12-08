@@ -68,12 +68,14 @@ jobs:
             -Dzstd=disabled \
             -Dglvnd=disabled
 
-      - name: Build ir3 + nir + layout
+      - name: Build Mesa static libs (ir3 + nir + layout + util + compiler)
         run: |
-          ninja -C build \
-            src/freedreno/ir3/libfreedreno_ir3.a \
-            src/compiler/nir/libnir.a \
-            src/freedreno/fdl/libfreedreno_layout.a
+          TARGETS=$(ninja -C build -t targets all | grep '\.a: STATIC_LINKER' | sed 's/:.*//')
+          echo "target count: $(echo "$TARGETS" | wc -l)"
+          echo "$TARGETS"
+          ninja -C build $TARGETS
+          echo "--- built archives ---"
+          find build/src -name '*.a' | sort
 
       - name: Build probe
         run: |

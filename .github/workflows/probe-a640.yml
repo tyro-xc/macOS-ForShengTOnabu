@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential ninja-build bison flex \
-            python3-pip libexpat1-dev zlib1g-dev pkg-config glslang-tools
+            python3-pip libexpat1-dev zlib1g-dev pkg-config glslang-tools libdrm-dev
           sudo pip3 install --quiet --break-system-packages meson mako pyyaml packaging
           meson --version
           bison --version | head -1

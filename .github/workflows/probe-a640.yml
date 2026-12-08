@@ -111,7 +111,7 @@ jobs:
           print('static libs:', len(libs))
           subprocess.check_call(
               ['g++', obj, '-Wl,--start-group', *libs, '-Wl,--end-group',
-               '-lm', '-lpthread', '-o', os.path.join(ws, 'probe_a640')],
+               '-lz', '-lm', '-ldl', '-lpthread', '-o', os.path.join(ws, 'probe_a640')],
               cwd=ws)
           PY
           ls -la probe_a640

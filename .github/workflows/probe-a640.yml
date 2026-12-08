@@ -1,0 +1,85 @@
+name: probe-a640-ir3
+
+on:
+  push:
+    branches: [ probe/a640-ir3 ]
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show runner
+        run: |
+          uname -a
+          nproc
+          free -h
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential ninja-build bison flex \
+            python3-pip libexpat1-dev zlib1g-dev pkg-config
+          sudo pip3 install --quiet --break-system-packages meson mako pyyaml packaging
+          meson --version
+          bison --version | head -1
+
+      - name: Fetch Mesa (pinned 85fda3b36405)
+        run: |
+          git init mesa
+          cd mesa
+          git remote add origin https://github.com/mesa3d/mesa.git
+          if git fetch --depth 1 origin 85fda3b36405bcaea8bffc64aa4f2651dc90770d 2>/dev/null; then
+            git checkout -q FETCH_HEAD
+            echo "MESA_REF=pinned 85fda3b36405bcaea8bffc64aa4f2651dc90770d" >> "$GITHUB_ENV"
+          else
+            echo "::warning::pinned commit unavailable, falling back to master"
+            git fetch --depth 1 origin master
+            git checkout -q FETCH_HEAD
+            echo "MESA_REF=master (FALLBACK - results not comparable to pinned)" >> "$GITHUB_ENV"
+          fi
+          git log -1 --format='HEAD=%H %s'
+
+      - name: Configure Mesa (freedreno/ir3 only)
+        run: |
+          meson setup build mesa --wrap-mode=nodownload \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds=msm \
+            -Dplatforms= \
+            -Dglx=disabled \
+            -Dopengl=false \
+            -Degl=disabled \
+            -Dgles1=disabled \
+            -Dgles2=disabled \
+            -Dbuild-tests=false \
+            -Dtools= \
+            -Dllvm=disabled \
+            -Dzstd=disabled \
+            -Dglvnd=disabled
+
+      - name: Build ir3 + nir + layout
+        run: |
+          ninja -C build \
+            src/freedreno/ir3/libfreedreno_ir3.a \
+            src/compiler/nir/libnir.a \
+            src/freedreno/fdl/libfreedreno_layout.a
+
+      - name: Build probe
+        run: |
+          LIBS=$(find build/src -name '*.a' | tr '\n' ' ')
+          echo "static libs: $(echo $LIBS | wc -w)"
+          cc -c -O1 -g \
+             -Ibuild -Ibuild/src -Imesa/src -Imesa/include \
+             probe/probe_a640.c -o probe_a640.o
+          g++ probe_a640.o -Wl,--start-group $LIBS -Wl,--end-group \
+             -lm -lpthread -o probe_a640
+          ls -la probe_a640
+
+      - name: Run probe (A640 vs A740 vs A750)
+        run: |
+          echo "MESA_REF=$MESA_REF"
+          ./probe_a640

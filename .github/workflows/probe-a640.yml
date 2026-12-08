@@ -77,13 +77,41 @@ jobs:
 
       - name: Build probe
         run: |
-          LIBS=$(find build/src -name '*.a' | tr '\n' ' ')
-          echo "static libs: $(echo $LIBS | wc -w)"
-          cc -c -O1 -g \
-             -Ibuild -Ibuild/src -Imesa/src -Imesa/include \
-             probe/probe_a640.c -o probe_a640.o
-          g++ probe_a640.o -Wl,--start-group $LIBS -Wl,--end-group \
-             -lm -lpthread -o probe_a640
+          python3 - <<'PY'
+          import json, shlex, subprocess, os, glob
+          ws = os.getcwd()
+          probe = os.path.join(ws, 'probe', 'probe_a640.c')
+          obj   = os.path.join(ws, 'probe_a640.o')
+
+          db = json.load(open('build/compile_commands.json'))
+          picked = None
+          for e in db:
+              if e['file'].endswith('/ir3/ir3_shader.c'):
+                  picked = e
+                  break
+          assert picked is not None, 'ir3_shader.c compile entry not found'
+
+          cmd = shlex.split(picked['command'])
+          new, i = [], 0
+          while i < len(cmd):
+              if cmd[i] == '-c':
+                  new += ['-c', probe]; i += 2
+              elif cmd[i] == '-o':
+                  new += ['-o', obj]; i += 2
+              else:
+                  new.append(cmd[i]); i += 1
+          print('compile with Mesa-derived flags, includes:',
+                sum(1 for x in new if x.startswith('-I')))
+          subprocess.check_call(new, cwd=picked['directory'])
+          print('object built:', os.path.getsize(obj), 'bytes')
+
+          libs = sorted(glob.glob(os.path.join(ws, 'build/src/**/*.a'), recursive=True))
+          print('static libs:', len(libs))
+          subprocess.check_call(
+              ['g++', obj, '-Wl,--start-group', *libs, '-Wl,--end-group',
+               '-lm', '-lpthread', '-o', os.path.join(ws, 'probe_a640')],
+              cwd=ws)
+          PY
           ls -la probe_a640
 
       - name: Run probe (A640 vs A740 vs A750)

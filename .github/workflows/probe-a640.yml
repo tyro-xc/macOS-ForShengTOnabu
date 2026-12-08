@@ -33,10 +33,11 @@ jobs:
       - name: Fetch Mesa (pinned 85fda3b36405)
         run: |
           SHA=85fda3b36405bcaea8bffc64aa4f2651dc90770d
-          get() { curl -fsSL --retry 3 --retry-delay 2 -o mesa.tar.gz "$1"; }
-          if get "https://codeload.github.com/mesa3d/mesa/tar.gz/$SHA"; then
+          BASE=https://gitlab.freedesktop.org/mesa/mesa/-/archive
+          get() { curl -fsSL --retry 3 --retry-delay 3 -o mesa.tar.gz "$1"; }
+          if get "$BASE/$SHA/mesa-$SHA.tar.gz"; then
             echo "MESA_REF=pinned $SHA" >> "$GITHUB_ENV"
-          elif get "https://codeload.github.com/mesa3d/mesa/tar.gz/refs/heads/main"; then
+          elif get "$BASE/main/mesa-main.tar.gz"; then
             echo "::warning::pinned tarball unavailable, used main"
             echo "MESA_REF=main (FALLBACK - not comparable to pinned)" >> "$GITHUB_ENV"
           else

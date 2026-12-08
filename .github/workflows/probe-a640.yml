@@ -32,19 +32,22 @@ jobs:
 
       - name: Fetch Mesa (pinned 85fda3b36405)
         run: |
-          git init mesa
-          cd mesa
-          git remote add origin https://github.com/mesa3d/mesa.git
-          if git fetch --depth 1 origin 85fda3b36405bcaea8bffc64aa4f2651dc90770d 2>/dev/null; then
-            git checkout -q FETCH_HEAD
-            echo "MESA_REF=pinned 85fda3b36405bcaea8bffc64aa4f2651dc90770d" >> "$GITHUB_ENV"
+          SHA=85fda3b36405bcaea8bffc64aa4f2651dc90770d
+          get() { curl -fsSL --retry 3 --retry-delay 2 -o mesa.tar.gz "$1"; }
+          if get "https://codeload.github.com/mesa3d/mesa/tar.gz/$SHA"; then
+            echo "MESA_REF=pinned $SHA" >> "$GITHUB_ENV"
+          elif get "https://codeload.github.com/mesa3d/mesa/tar.gz/refs/heads/main"; then
+            echo "::warning::pinned tarball unavailable, used main"
+            echo "MESA_REF=main (FALLBACK - not comparable to pinned)" >> "$GITHUB_ENV"
           else
-            echo "::warning::pinned commit unavailable, falling back to master"
-            git fetch --depth 1 origin master
-            git checkout -q FETCH_HEAD
-            echo "MESA_REF=master (FALLBACK - results not comparable to pinned)" >> "$GITHUB_ENV"
+            echo "::error::could not fetch Mesa at all"
+            exit 1
           fi
-          git log -1 --format='HEAD=%H %s'
+          mkdir -p mesa
+          tar xzf mesa.tar.gz -C mesa --strip-components=1
+          echo "--- mesa tree ---"
+          cat mesa/VERSION 2>/dev/null || true
+          ls mesa | head -20
 
       - name: Configure Mesa (freedreno/ir3 only)
         run: |

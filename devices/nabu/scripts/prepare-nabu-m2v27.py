@@ -64,6 +64,16 @@ def main():
     change(cache,"subprocess.run([*base, SOURCE / 'ShaderCache' / source,", "subprocess.run([*base, *nabu_flags, SOURCE / 'ShaderCache' / source,")
     change(cache,"if name == 'ShaderCacheWorker' and args.arch == 'arm64e' else {}", "if name == 'ShaderCacheWorker' else {}")
     frontend='drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm'
+    # nabu authored fix: a sandbox-restricted process whose shader-cache dirs are all denied
+    # must still get a device. The existing fallback only sets this when every dir is unwritable
+    # (!device && !usable), but the observed failure is no-device (device creation itself fails),
+    # so that branch is never reached. Set it unconditionally at device-creation entry, as the
+    # authored device baseline does. overwrite=0 keeps any boot-arg override.
+    change(frontend,'static id clientDevice(unsigned port) {\n    char turnip[1024];',
+        'static id clientDevice(unsigned port) {\n'
+        '    // nabu: sandbox-restricted processes must still get a device even when every shader-cache dir is denied (authored fix).\n'
+        '    setenv("METAL2VULKAN_SHADER_CACHE_OPTIONAL", "1", 0);\n'
+        '    char turnip[1024];')
     change(frontend,'        exceptiondiag::start();','        setenv("TU_DEBUG", "gmem,nocb", 0);\n        setenv("NATIVE_METAL_SINGLE_SAMPLE", "1", 0);\n        exceptiondiag::start();')
     change(frontend,'setenv("tu_allow_concurrent_binning", bootArgSet("tu-cb=0") ? "false" : "true", 1);','setenv("tu_allow_concurrent_binning", "false", 1);')
     change(frontend,'setenv("tu_enable_fast_border_color_for_undefined_formats", bootArgSet("tu-fbc=0") ? "false" : "true", 1);','setenv("tu_enable_fast_border_color_for_undefined_formats", "false", 1);')

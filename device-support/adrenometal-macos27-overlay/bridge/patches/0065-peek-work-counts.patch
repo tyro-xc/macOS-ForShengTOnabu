@@ -1,0 +1,35 @@
+--- a/crates/metal2vulkan-runtime/src/work_counts.rs
++++ b/crates/metal2vulkan-runtime/src/work_counts.rs
+@@ -12128,11 +12128,32 @@
+         self.current().work_counts_now()
+     }
+ 
++    /// [`Device::work_counts`] without lowering the device's deferred calls first, and without
++    /// waiting for the commits that are pending: a reader that must not take the render server's
++    /// work on its own thread.
++    ///
++    /// The host's telemetry thread asks every few seconds. The lowering that `work_counts` does
++    /// first runs on the thread that asks (`render/deferral.rs`: the slots' drain runs the
++    /// pending batches where no other thread runs them), and the settle that follows waits for
++    /// the commits to finish, which a GPU that stopped answering can hold for a long time. So a
++    /// reader that only wants the numbers takes the render server's work away from it, and a
++    /// reader that waits for them stops answering while the numbers are wanted. What is pending
++    /// stays pending here, so the counts say what the device did, not what this read made it do.
++    #[doc(hidden)]
++    pub fn work_counts_peek(&self) -> WorkCounts {
++        self.current().work_counts_peek_now()
++    }
++
+     /// [`Device::work_counts`] on the generation that serves (`device/line.rs`).
+     pub(crate) fn work_counts_now(&self) -> WorkCounts {
+         // What the calls of the device's render encoders logged and not yet lowered will count
+         // (`render/deferral.rs`).
+         self.shared().deferred.lower_all();
++        self.work_counts_peek_now()
++    }
++
++    /// [`Device::work_counts_peek`] on the generation that serves (`device/line.rs`).
++    pub(crate) fn work_counts_peek_now(&self) -> WorkCounts {
+         let counters = &self.shared().counts;
+         // The driver's time in its pipeline makings (`device/compiles.rs`, by `VkDevice`), and
+         // what the shader cache's directory cost (`shader_cache/store.rs`): neither is in

@@ -8,7 +8,11 @@ import argparse,hashlib,json,shutil,subprocess
 from pathlib import Path
 
 CORE='8542980d02b4d2cc5c32ee3542de1760b2562aac'
-FRONTEND='c9ebd2fb17253996f0a8d835c9ab7c2f740778e1'
+# Authored A640 GPU userspace: RigoLigoRLC/unixnu-adrenometal, the revision the
+# reference nabu device records as desktop-capable. The 5 official nabu patches
+# are applied by the 'authored' staging overlay below.
+FRONTEND='baad47ca22b181bf0ef0d08412d3ed1f96945e16'
+FRONTEND_REPO='https://github.com/RigoLigoRLC/unixnu-adrenometal.git'
 MESA='c823a83e8f373a5c36c2b9ed1d7dc98a4f3360ee'
 
 def main():
@@ -38,10 +42,22 @@ def main():
     pins=json.loads(pins_path.read_text());pins['mesa']['commit']=MESA
     pins['mesa'].pop('tree',None);pins['patches']=['patches/nabu/mesa-c823-darwin.patch']
     pins_path.write_text(json.dumps(pins,indent=2)+'\n')
-    def change(rel,old,new):
+    def change(rel,old,new,optional=False):
+        """Idempotent anchor rewrite.
+
+        strict anchors (default) must match exactly once; optional anchors may
+        be absent (already adapted, or an authored-tree variant) and are then
+        skipped with a recorded note. This lets the same chain stage both the
+        legacy SHENG frontend and the authored RigoLigoRLC frontend.
+        """
         path=out/rel;text=path.read_text()
-        if text.count(old)!=1:raise ValueError(f'Upstream adaptation anchor changed: {rel}: {old}')
-        path.write_text(text.replace(old,new))
+        count=text.count(old)
+        if count==1:
+            path.write_text(text.replace(old,new));return
+        if count==0 and optional:
+            adaptation.setdefault('skipped_optional',[]).append(rel+': '+old[:60]);return
+        raise ValueError(f'Upstream adaptation anchor changed: {rel}: {old} (count={count})')
+    adaptation={}
     bridge='scripts/build-adreno-metal-bridge.py'
     change(bridge,"'macos27': 'arm64e-apple-darwin'","'macos27': 'aarch64-apple-darwin'")
     change(bridge,"ARM64E = args.target in ('ios27', 'macos27')","ARM64E = args.target == 'ios27'")
@@ -60,14 +76,30 @@ def main():
     change(plugin,"subprocess.check_output(['git', '-C', str(ROOT / 'drivers/AdrenoMetal'), 'rev-parse', 'HEAD'], text=True).strip()",revision)
     change(plugin,"ROOT / 'drivers/AdrenoMetal/tools/build-shader-cache-app.py', OUT]", "ROOT / 'drivers/AdrenoMetal/tools/build-shader-cache-app.py', OUT, '--arch', 'arm64']")
     cache='drivers/AdrenoMetal/tools/build-shader-cache-app.py'
-    change(cache,"sdk = subprocess.check_output(", "nabu_flags = ['-mcpu=generic', '-march=armv8.2-a+crypto', '-mbranch-protection=none'] if args.arch == 'arm64' else []\nsdk = subprocess.check_output(")
-    change(cache,"subprocess.run([*base, SOURCE / 'ShaderCache' / source,", "subprocess.run([*base, *nabu_flags, SOURCE / 'ShaderCache' / source,")
-    change(cache,"if name == 'ShaderCacheWorker' and args.arch == 'arm64e' else {}", "if name == 'ShaderCacheWorker' else {}")
+    if (out/cache).exists():
+        change(cache,"sdk = subprocess.check_output(", "nabu_flags = ['-mcpu=generic', '-march=armv8.2-a+crypto', '-mbranch-protection=none'] if args.arch == 'arm64' else []\nsdk = subprocess.check_output(",optional=True)
+        change(cache,"subprocess.run([*base, SOURCE / 'ShaderCache' / source,", "subprocess.run([*base, *nabu_flags, SOURCE / 'ShaderCache' / source,",optional=True)
+        change(cache,"if name == 'ShaderCacheWorker' and args.arch == 'arm64e' else {}", "if name == 'ShaderCacheWorker' else {}",optional=True)
     frontend='drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm'
-    change(frontend,'        exceptiondiag::start();','        setenv("TU_DEBUG", "gmem,nocb", 0);\n        setenv("NATIVE_METAL_SINGLE_SAMPLE", "1", 0);\n        exceptiondiag::start();')
-    change(frontend,'setenv("tu_allow_concurrent_binning", bootArgSet("tu-cb=0") ? "false" : "true", 1);','setenv("tu_allow_concurrent_binning", "false", 1);')
-    change(frontend,'setenv("tu_enable_fast_border_color_for_undefined_formats", bootArgSet("tu-fbc=0") ? "false" : "true", 1);','setenv("tu_enable_fast_border_color_for_undefined_formats", "false", 1);')
-    change(frontend,'else unsetenv("NATIVE_METAL_FLOW");','else setenv("NATIVE_METAL_FLOW", "3", 1);')
+    # Legacy SHENG tuning anchors (optional on the authored frontend, which
+    # carries equivalent CA/TU settings from its own board logic).
+    change(frontend,'        exceptiondiag::start();','        setenv("TU_DEBUG", "gmem,nocb", 0);\n        setenv("NATIVE_METAL_SINGLE_SAMPLE", "1", 0);\n        exceptiondiag::start();',optional=True)
+    change(frontend,'setenv("tu_allow_concurrent_binning", bootArgSet("tu-cb=0") ? "false" : "true", 1);','setenv("tu_allow_concurrent_binning", "false", 1);',optional=True)
+    change(frontend,'setenv("tu_enable_fast_border_color_for_undefined_formats", bootArgSet("tu-fbc=0") ? "false" : "true", 1);','setenv("tu_enable_fast_border_color_for_undefined_formats", "false", 1);',optional=True)
+    change(frontend,'else unsetenv("NATIVE_METAL_FLOW");','else setenv("NATIVE_METAL_FLOW", "3", 1);',optional=True)
+    # Authored frontend: the throw-site anchor is annotated. Inject the full
+    # macOS-27 desktop tuning that the legacy frontend carried, so the authored
+    # renderer keeps the board's proven Turnip/work-placement settings.
+    authored_tuning=(
+        '        // nabu macOS27 desktop tuning (from the validated SHENG frontend)\n'
+        '        setenv("TU_DEBUG", "gmem,nocb", 0);\n'
+        '        setenv("NATIVE_METAL_SINGLE_SAMPLE", "1", 0);\n'
+        '        setenv("tu_allow_concurrent_binning", "false", 1);\n'
+        '        setenv("tu_enable_fast_border_color_for_undefined_formats", "false", 1);\n'
+        '        setenv("METAL2VULKAN_COMPILE_ON_ASKING_THREAD", "1", 1);\n'
+        '        setenv("NATIVE_METAL_FLOW", "3", 1);\n'
+        '        exceptiondiag::start(); // the throw site')
+    change(frontend,'        exceptiondiag::start(); // the throw site',authored_tuning,optional=True)
     record=dict(core_commit=CORE,adrenometal_commit=FRONTEND,mesa_commit=MESA,
         mesa_patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),target='macos27',
         clang_target='arm64-apple-macos27.0',rust_target='aarch64-apple-darwin',
@@ -76,7 +108,10 @@ def main():
         rust_lto='thin',rust_codegen_units=8,
         kernel_wire_compatible=False,deployment_enabled=False,hardware_tested=False)
     record['adapted_files']={rel:hashlib.sha256((out/rel).read_bytes()).hexdigest()
-        for rel in [bridge,plugin,'scripts/build-turnip-darwin.py',frontend,cache]}
+        for rel in [bridge,plugin,'scripts/build-turnip-darwin.py',frontend]}
+    if (out/cache).exists():
+        record['adapted_files'][cache]=hashlib.sha256((out/cache).read_bytes()).hexdigest()
+    record['adaptation']=adaptation
     (out/'nabu-runtime-inputs.json').write_text(json.dumps(record,indent=2)+'\n')
     print(json.dumps(record,indent=2))
 

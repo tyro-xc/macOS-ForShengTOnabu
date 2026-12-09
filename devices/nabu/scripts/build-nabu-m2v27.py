@@ -100,7 +100,21 @@ def main():
     translator=upstream/'metal2vulkan'
     if a.phase in ('all','prepare'):
         core=fetch('UniXNU','https://github.com/UniXNU/UniXNU.git',stage.CORE)
-        frontend=fetch('AdrenoMetal','https://github.com/UniXNU/AdrenoMetal.git',stage.FRONTEND)
+        frontend=fetch('AdrenoMetal',stage.FRONTEND_REPO,stage.FRONTEND)
+        # Apply the 5 official nabu patches to the authored frontend. These are
+        # the desktop-capable baseline on the reference device.
+        authored_patches=ROOT/'device-support/adrenometal-authored-patches'
+        for patch in sorted(authored_patches.glob('*.patch')):
+            run('git','-C',frontend,'apply','--check',patch)
+            run('git','-C',frontend,'apply',patch)
+        # Overlay macOS-27 host-only support files (build tools / translator
+        # patches / test fixtures) that the authored tree does not carry.
+        overlay=ROOT/'device-support/adrenometal-macos27-overlay'
+        for src in sorted(overlay.rglob('*')):
+            if not src.is_file():continue
+            dst=frontend/src.relative_to(overlay)
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(src,dst)
         run('git','-C',core,'submodule','update','--init','--depth=1','--','drivers/Adreno740','drivers/GopFramebuffer','kits/AdrenoPM4')
         pins=json.loads((core/'scripts/data/gpu-metal-vulkan-inputs.json').read_text())
         mesa=fetch('mesa',pins['mesa']['repository'],stage.MESA)

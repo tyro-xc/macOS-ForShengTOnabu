@@ -195,9 +195,13 @@ pub(super) fn device_host_coherent(device: &Device) -> bool {
 
     // The runtime owns the Vulkan device and scopes the loader context to this call.
     let supported = device.with_loader_word(|| unsafe {
-        let query: unsafe extern "system" fn(u64) -> u32 =
+        // ash::vk::Device is #[repr(transparent)] over *mut u8 and Bool32 over
+        // u32; use the raw ABI types directly so the bridge crate needs no ash
+        // dependency (the pinned macOS27 translator does not export it here).
+        let query: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
             std::mem::transmute(address);
-        query(device.raw().device.handle() as u64)
+        let handle = device.raw().device.handle();
+        query(std::mem::transmute::<_, *mut std::ffi::c_void>(handle))
     });
 
     supported != 0

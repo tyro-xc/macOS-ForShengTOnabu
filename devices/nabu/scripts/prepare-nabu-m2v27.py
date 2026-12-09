@@ -78,6 +78,15 @@ def main():
     change(frontend,'setenv("tu_allow_concurrent_binning", bootArgSet("tu-cb=0") ? "false" : "true", 1);','setenv("tu_allow_concurrent_binning", "false", 1);')
     change(frontend,'setenv("tu_enable_fast_border_color_for_undefined_formats", bootArgSet("tu-fbc=0") ? "false" : "true", 1);','setenv("tu_enable_fast_border_color_for_undefined_formats", "false", 1);')
     change(frontend,'else unsetenv("NATIVE_METAL_FLOW");','else setenv("NATIVE_METAL_FLOW", "3", 1);')
+    # nabu authored completion-wait: nmb_command_buffer_wait above already guarantees execution
+    # completion. Waiting on the handler-delivery group here deadlocks when a delivered batch sits
+    # behind this caller on completionQueue, or a handler waits on its own buffer. The runtime wait
+    # covers submission, so both group waits are redundant. Mirrors the authored completion-wait patch.
+    bridge_front='drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm'
+    change(bridge_front,' dispatch_group_wait(_handlers,DISPATCH_TIME_FOREVER);',
+        ' // nabu authored completion-wait: runtime nmb_command_buffer_wait already guarantees completion; waiting on handler delivery deadlocks (authored patch).')
+    change(bridge_front,' dispatch_group_wait(_schedulingHandlers,DISPATCH_TIME_FOREVER);',
+        ' // nabu authored completion-wait: runtime wait covers submission; holding the scheduling group deadlocks a scheduled handler and later callbacks (authored patch).')
     record=dict(core_commit=CORE,adrenometal_commit=FRONTEND,mesa_commit=MESA,
         mesa_patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),target='macos27',
         clang_target='arm64-apple-macos27.0',rust_target='aarch64-apple-darwin',
@@ -86,7 +95,7 @@ def main():
         rust_lto='thin',rust_codegen_units=8,
         kernel_wire_compatible=False,deployment_enabled=False,hardware_tested=False)
     record['adapted_files']={rel:hashlib.sha256((out/rel).read_bytes()).hexdigest()
-        for rel in [bridge,plugin,'scripts/build-turnip-darwin.py',frontend,cache]}
+        for rel in [bridge,plugin,'scripts/build-turnip-darwin.py',frontend,bridge_front,cache]}
     (out/'nabu-runtime-inputs.json').write_text(json.dumps(record,indent=2)+'\n')
     print(json.dumps(record,indent=2))
 

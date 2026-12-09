@@ -68,6 +68,43 @@ def main():
     change(frontend,'setenv("tu_allow_concurrent_binning", bootArgSet("tu-cb=0") ? "false" : "true", 1);','setenv("tu_allow_concurrent_binning", "false", 1);')
     change(frontend,'setenv("tu_enable_fast_border_color_for_undefined_formats", bootArgSet("tu-fbc=0") ? "false" : "true", 1);','setenv("tu_enable_fast_border_color_for_undefined_formats", "false", 1);')
     change(frontend,'else unsetenv("NATIVE_METAL_FLOW");','else setenv("NATIVE_METAL_FLOW", "3", 1);')
+    probe='''static char gProbeCache[48];
+static bool gProbeDone;
+static void probeDarwinOpenOnce(void) {
+    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW | RTLD_LOCAL);
+    if (!iokit) {snprintf(gProbeCache, sizeof gProbeCache, "p:noiokit"); return;}
+    auto match = (CFMutableDictionaryRef (*)(const char *))dlsym(iokit, "IOServiceMatching");
+    auto getSvc = (unsigned (*)(mach_port_t, CFMutableDictionaryRef))dlsym(iokit, "IOServiceGetMatchingService");
+    auto openSvc = (kern_return_t (*)(unsigned, mach_port_t, unsigned, unsigned *))dlsym(iokit, "IOServiceOpen");
+    auto closeSvc = (kern_return_t (*)(unsigned))dlsym(iokit, "IOServiceClose");
+    auto release = (kern_return_t (*)(unsigned))dlsym(iokit, "IOObjectRelease");
+    auto callMethod = (kern_return_t (*)(unsigned, unsigned, const void *, size_t, void *, size_t *))dlsym(iokit, "IOConnectCallStructMethod");
+    if (!match || !getSvc || !openSvc || !closeSvc || !release || !callMethod) {snprintf(gProbeCache, sizeof gProbeCache, "p:nosym"); return;}
+    CFMutableDictionaryRef dict = match("IOAcceleratorES");
+    if (!dict) {snprintf(gProbeCache, sizeof gProbeCache, "p:nomatch"); return;}
+    unsigned service = getSvc(0, dict);
+    if (!service) {snprintf(gProbeCache, sizeof gProbeCache, "p:svc0"); return;}
+    unsigned conn = 0;
+    kern_return_t kr = openSvc(service, mach_task_self(), 0x4147u, &conn);
+    release(service);
+    if (kr) {snprintf(gProbeCache, sizeof gProbeCache, "p:svc1/op%x", kr); return;}
+    const uint32_t header[2] = {0x4e544e4cu, 0xffffffffu};
+    int selector = -1;
+    for (uint32_t s = 0; s < 256; s++)
+        if (callMethod(conn, s, header, sizeof header, NULL, NULL) == KERN_SUCCESS) {selector = (int)s; break;}
+    closeSvc(conn);
+    snprintf(gProbeCache, sizeof gProbeCache, "p:svc1/ok/sel%d", selector);
+}
+/* DIAG 2026-12-09: the bridge keeps only the VkResultCode, so which of tu_knl_darwin's three refusal paths a client hit never reached the
+ * log. These 4719 refusals are what leaves iconservicesagent without a device, so the probe answers the same three questions from the
+ * client's own sandbox: does the service exist, does IOServiceOpen(0x4147) succeed, and does any tunnelled selector pass. */
+static void probeDarwinOpen(char *out, size_t cap) {
+    if (!gProbeDone) {gProbeDone = true; probeDarwinOpenOnce();}
+    strlcpy(out, gProbeCache, cap);
+}
+'''
+    change(frontend,'static id clientDevice(unsigned port) {',probe+'static id clientDevice(unsigned port) {')
+    change(frontend,'    if (!device) clientFailure(port, usable ? "no-device" : "no-cachedir", lastError);','    if (!device) {char probe[48] = {}; probeDarwinOpen(probe, sizeof probe); clientFailure(port, usable ? "no-device" : "no-cachedir", probe);}')
     record=dict(core_commit=CORE,adrenometal_commit=FRONTEND,mesa_commit=MESA,
         mesa_patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),target='macos27',
         clang_target='arm64-apple-macos27.0',rust_target='aarch64-apple-darwin',

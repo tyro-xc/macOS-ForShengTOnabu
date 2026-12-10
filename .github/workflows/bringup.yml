@@ -151,6 +151,8 @@ jobs:
           path: |
             out/nabu/**/kernel/
             out/nabu/**/payload/
+            out/nabu/**/tree/build/xnu/ios-obj/**/mach.development.bcm2837*
+            out/nabu/**/tree/build/xnu/ios-obj/**/mach.development.bcm2837.unstripped*
             out/nabu/**/logs/
             out/nabu/**/bootstrap-verification.json
             out/nabu/**/native-verification.json

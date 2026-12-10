@@ -76,14 +76,15 @@ jobs:
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
           brew install --quiet --force-bottle cmake ninja unifdef lld dtc || brew install --quiet cmake ninja unifdef lld dtc
           python3 -m pip install --quiet numpy==2.2.6 capstone==5.0.7 unicorn==2.1.4
-          XB="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
-          mkdir -p "$RUNNER_TEMP/xc-llvm"
-          for t in llvm-mc llvm-objcopy llvm-nm llvm-objdump llvm-ar llvm-readobj llvm-size llvm-as llvm-dis llvm-strip llvm-config; do
-            if [ -x "$XB/$t" ]; then ln -sf "$XB/$t" "$RUNNER_TEMP/xc-llvm/$t"; fi
-          done
-          echo "$RUNNER_TEMP/xc-llvm" >> "$GITHUB_PATH"
-          ls -l "$RUNNER_TEMP/xc-llvm"
-          "$XB/llvm-mc" --version | head -2
+          # Xcode ships no llvm-mc; take the standalone LLVM tools bundle instead of the
+          # homebrew llvm formula (that bottle stalls for ~an hour on this runner image).
+          curl -sSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+            https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
+          mkdir -p "$RUNNER_TEMP/llvm"
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$RUNNER_TEMP/llvm" --strip-components=1
+          echo "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/llvm/bin:$PATH"
+          llvm-mc --version | head -3
       - name: Select the fresh NABU profile
         run: |
           if [ -n "$NABU_ROOT_POLICY_DIR" ] || [ -n "$UNIXNU_ROOT_PROFILE" ]; then

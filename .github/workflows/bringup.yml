@@ -77,18 +77,22 @@ jobs:
           python3 -m pip install numpy==2.2.6 capstone==5.0.7 unicorn==2.1.4
       - name: Select the fresh NABU profile
         run: |
-          test -n "$NABU_ROOT_POLICY_DIR"
-          test -n "$UNIXNU_ROOT_PROFILE"
-          test -f "$UNIXNU_ROOT_PROFILE"
-          for window in OS SystemOS App; do
-            test -f "$NABU_ROOT_POLICY_DIR/$window/trusted-key.bin"
-            test -f "$NABU_ROOT_POLICY_DIR/$window/manifest.header.bin"
-            test -f "$NABU_ROOT_POLICY_DIR/$window/verification.json"
-          done
-          export NABU_ROOT_POLICY_DIR="$GITHUB_WORKSPACE/$NABU_ROOT_POLICY_DIR"
-          export UNIXNU_ROOT_PROFILE="$GITHUB_WORKSPACE/$UNIXNU_ROOT_PROFILE"
-          echo "NABU_ROOT_POLICY_DIR=$NABU_ROOT_POLICY_DIR" >> "$GITHUB_ENV"
-          echo "UNIXNU_ROOT_PROFILE=$UNIXNU_ROOT_PROFILE" >> "$GITHUB_ENV"
+          if [ -n "$NABU_ROOT_POLICY_DIR" ] || [ -n "$UNIXNU_ROOT_PROFILE" ]; then
+            test -n "$NABU_ROOT_POLICY_DIR"
+            test -n "$UNIXNU_ROOT_PROFILE"
+            test -f "$UNIXNU_ROOT_PROFILE"
+            for window in OS SystemOS App; do
+              test -f "$NABU_ROOT_POLICY_DIR/$window/trusted-key.bin"
+              test -f "$NABU_ROOT_POLICY_DIR/$window/manifest.header.bin"
+              test -f "$NABU_ROOT_POLICY_DIR/$window/verification.json"
+            done
+            export NABU_ROOT_POLICY_DIR="$GITHUB_WORKSPACE/$NABU_ROOT_POLICY_DIR"
+            export UNIXNU_ROOT_PROFILE="$GITHUB_WORKSPACE/$UNIXNU_ROOT_PROFILE"
+            echo "NABU_ROOT_POLICY_DIR=$NABU_ROOT_POLICY_DIR" >> "$GITHUB_ENV"
+            echo "UNIXNU_ROOT_PROFILE=$UNIXNU_ROOT_PROFILE" >> "$GITHUB_ENV"
+          else
+            echo "kernel-only run: no root policy inputs"
+          fi
           ./unixnu defconfig nabu_macos27_defconfig -D devices/nabu --os macos-27
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: kernel-cache
@@ -103,6 +107,8 @@ jobs:
             out/nabu/**/tree/build/xnu/
       - name: Compile upstream kernel and all fresh NABU source drivers
         run: python3 devices/nabu/scripts/compile-bootstrap.py --full
+      - name: Prelink the kernel with this runner's Xcode 26.6 tools
+        run: ./unixnu build kernel -j 8
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always() && steps.kernel-cache.outputs.cache-hit != 'true'
         with:
@@ -118,6 +124,8 @@ jobs:
         with:
           name: nabu27-native
           path: |
+            out/nabu/**/kernel/
+            out/nabu/**/payload/
             out/nabu/**/logs/
             out/nabu/**/bootstrap-verification.json
             out/nabu/**/native-verification.json

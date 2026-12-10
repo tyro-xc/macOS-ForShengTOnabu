@@ -734,6 +734,17 @@ static NativeAdrenoClientRecord *clientRecord(const char *name)
     }
     return nullptr;
 }
+/* 2026-12-10: macOS 27 asks with up to 27 Metal processes; this board has eight windows. These clients add nothing on
+ * this port (no camera, no microphone, no screen-recording target, no working Siri) yet they claim a window before the
+ * icon service does, which is why Dock icons stayed "?" and applications died on their first Metal request. Refuse them
+ * so the eight windows go to the processes that actually draw the desktop. */
+static bool native_adreno_low_value_client(const char *name)
+{
+    static const char *const names[]={"Installer Progress","Installer","Siri AI","Siri","Assistive Control","replayd",
+        "iPhone Mirroring","avconferenced","System Settings","GeneralSettings","TextInputMenuAgent","DisplaysExt","talagentd"};
+    for(const char *known:names)if(!strcmp(name,known))return true;
+    return false;
+}
 IOReturn AGXDeviceUserClient::mount(bool kernel,unsigned connection_limit)
 {
     proc_selfname(name_,sizeof name_);
@@ -751,6 +762,7 @@ IOReturn AGXDeviceUserClient::mount(bool kernel,unsigned connection_limit)
         }
     }
     const bool capped=!kernel && connection_limit && active>=connection_limit;
+    const bool low_value=!kernel && native_adreno_low_value_client(name_);
     /* The render server takes slot 0 (the large window) when free; every other process, or a second render-server connection, the next free one. */
     unsigned slot=NativeAdrenoMaxClients;
     if(kernel)slot=g.kernel_client?NativeAdrenoMaxClients:0;
@@ -759,9 +771,10 @@ IOReturn AGXDeviceUserClient::mount(bool kernel,unsigned connection_limit)
         for(unsigned i=1;slot==NativeAdrenoMaxClients && i<NativeAdrenoMaxClients;++i)if(!g.slots[i])slot=i;
     }
     const IOReturn opened=g.failed?kIOReturnNotReady:capped?kIOReturnBusy:
+        low_value?kIOReturnNoSpace:
         slot<NativeAdrenoMaxClients?core->open(NativeAdrenoAbiVersion,g.vm,g.submit,g.ring,g.input_bits,g.output_bits):kIOReturnNoSpace;
     IOReturn result=opened;
-    if(opened!=kIOReturnSuccess) {native_adreno_mount_fail[0]=slot<NativeAdrenoMaxClients?2:1;native_adreno_mount_fail[1]=uint32_t(opened);native_adreno_mount_fail[2]=slot;native_adreno_mount_fail[3]=native_adreno_mount_fail[3]+1;}
+    if(opened!=kIOReturnSuccess) {native_adreno_mount_fail[0]=low_value?4:(slot<NativeAdrenoMaxClients?2:1);native_adreno_mount_fail[1]=uint32_t(opened);native_adreno_mount_fail[2]=slot;native_adreno_mount_fail[3]=native_adreno_mount_fail[3]+1;}
     if(opened==kIOReturnSuccess) {
         if(g.timer)core->attachTimer(g.timer);
         if(g.info)core->attachDeviceInfo(g.info);

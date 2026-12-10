@@ -138,17 +138,27 @@ struct NativeAdrenoAskerRecord native_adreno_metal_askers[12];
  * wallpaper, iconservicesagent for the icons, WidgetRenderer_Default for the widgets: int-196's screen pictures showed a black wallpaper and white widget
  * boxes, none of which had a native device), 170 MiB each (page aligned). int-198: iconservicesagent reached 128 MiB into its window and then lost its
  * Metal device; whether the window is the cause is what the [gpu windows] log row decides before these sizes change. */
-enum : unsigned {NativeAdrenoMaxClients=8};
+enum : unsigned {NativeAdrenoMaxClients=14}; /* 2026-12-10: 8 -> 14. The 8-slot table gave every app but the render server seven
+ * 109 MiB windows, and macOS 27 asks with ~12 Metal processes at once: the extras got mount stage 1 (no free slot,
+ * kIOReturnNoSpace) and turnip reported VK_ERROR_INITIALIZATION_FAILED, which is why Dock icons stayed "?" and apps died
+ * on their first Metal request. Slot 0 keeps 768 MiB; the other 768 MiB of the 0x20000000..0x80000000 aperture is split
+ * evenly over the remaining 13 slots. */
 static NativeAdrenoAbiResourceBudget resourceBudgets[NativeAdrenoMaxClients]{};
 static const struct {uint64_t start,bytes;} kClientWindows[NativeAdrenoMaxClients]={
     {0x20000000ull,0x30000000ull},
-    {0x50000000ull,0x06db6000ull},
-    {0x56db6000ull,0x06db6000ull},
-    {0x5db6c000ull,0x06db6000ull},
-    {0x64922000ull,0x06db6000ull},
-    {0x6b6d8000ull,0x06db6000ull},
-    {0x7248e000ull,0x06db6000ull},
-    {0x79244000ull,0x06db6000ull},
+    {0x50000000ull,0x03b13000ull},
+    {0x53b13000ull,0x03b13000ull},
+    {0x57626000ull,0x03b13000ull},
+    {0x5b139000ull,0x03b13000ull},
+    {0x5ec4c000ull,0x03b13000ull},
+    {0x6275f000ull,0x03b13000ull},
+    {0x66272000ull,0x03b13000ull},
+    {0x69d85000ull,0x03b13000ull},
+    {0x6d898000ull,0x03b13000ull},
+    {0x713ab000ull,0x03b13000ull},
+    {0x74ebe000ull,0x03b13000ull},
+    {0x789d1000ull,0x03b13000ull},
+    {0x7c4e4000ull,0x03b13000ull}
 };
 
 namespace {

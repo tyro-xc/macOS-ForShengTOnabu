@@ -126,7 +126,11 @@ jobs:
             out/nabu/**/tree/build/xnu/
       - name: Compile upstream kernel and all fresh NABU source drivers
         run: python3 devices/nabu/scripts/compile-bootstrap.py --full
+      # Prelink needs the converted zeta runtime root image (NABU_ZETA_RUNTIME_REPORT),
+      # which only exists on the build box, so on CI it is expected to stop here; the
+      # artifact we take home is the compiled mach, and prelink runs locally.
       - name: Prelink the kernel with this runner's Xcode 26.6 tools
+        continue-on-error: true
         run: |
           command -v llvm-mc && llvm-mc --version | head -2
           ./unixnu build kernel -j 8

@@ -41,6 +41,10 @@ jobs:
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
           test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
+          # Host-side test compiles invoke clang++ without -isysroot; give the driver the
+          # macOS SDK explicitly, otherwise libc headers (assert.h) are not found.
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          echo "CPATH=$(xcrun --sdk macosx --show-sdk-path)/usr/include" >> "$GITHUB_ENV"
       - name: Build and verify signed standard arm64 boot tools
         run: python3 devices/nabu/scripts/build-boot-tools.py --output out/nabu27-boot-tools
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -82,8 +86,13 @@ jobs:
             https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
           mkdir -p "$RUNNER_TEMP/llvm"
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$RUNNER_TEMP/llvm" --strip-components=1
-          echo "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
-          export PATH="$RUNNER_TEMP/llvm/bin:$PATH"
+          # Expose only the llvm-* tools; keep the host clang++ (Xcode 26.6) resolving as before.
+          mkdir -p "$RUNNER_TEMP/llvm-tools"
+          for t in llvm-mc llvm-objcopy llvm-nm llvm-objdump llvm-ar llvm-readobj llvm-size llvm-as llvm-dis llvm-strip llvm-config; do
+            if [ -x "$RUNNER_TEMP/llvm/bin/$t" ]; then ln -sf "$RUNNER_TEMP/llvm/bin/$t" "$RUNNER_TEMP/llvm-tools/$t"; fi
+          done
+          echo "$RUNNER_TEMP/llvm-tools" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/llvm-tools:$PATH"
           llvm-mc --version | head -3
       - name: Select the fresh NABU profile
         run: |

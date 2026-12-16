@@ -1,1 +1,14 @@
-ewogICJpbWFnZV9ieXRlcyI6IDIxNDc0ODM2NDgwLAogICJibG9ja3NfdmVyaWZpZWQiOiA1MjQyODgwLAogICJpbWFnZV9zaGEyNTYiOiAiNmUwMGQ1MTc0MWIyZDFhMzZiZmQyMTkwNGU3MjczZWM2YThlNDk0ZjU3MTQ3NjY4N2ZhNDJkYWFiZjVlYjY0MiIsCiAgInZvbHVtZV91dWlkIjogIjg0NTgxRTk5LTg1QkUtNDk1Ny1BQzUzLTI5NDdFODg3QjNFNCIsCiAgImdlbmVyYXRpb24iOiAxLAogICJ0cnVzdGVkX2tleV9zaGEyNTYiOiAiNWNiMDEzYzFlYjA1ZTFlZWY5MzM1ZmE2MGVmNmQ4ZGM1YzJiNGJlNGE4ZDc1NDZlNjdiMzQwOTE3NjQ4N2RjZCIsCiAgInJlYWxfY19zaWduYXR1cmVfYW5kX2Jsb2NrX3ZlcmlmaWNhdGlvbiI6IHRydWUsCiAgIm9yaWdpbmFsX2ltYWdlX21vZGlmaWVkIjogZmFsc2UsCiAgImhvc3Rfb25seSI6IHRydWUsCiAgImJvb3Rfcm9vdF9hdXRoZW50aWNhdGVkIjogZmFsc2UsCiAgInFlbXVfdGVzdGVkIjogZmFsc2UsCiAgImhhcmR3YXJlX3Rlc3RlZCI6IGZhbHNlCn0K
+{
+  "image_bytes": 21474836480,
+  "blocks_verified": 5242880,
+  "image_sha256": "6e00d51741b2d1a36bfd21904e7273ec6a8e494f571476687fa42daabf5eb642",
+  "volume_uuid": "84581E99-85BE-4957-AC53-2947E887B3E4",
+  "generation": 1,
+  "trusted_key_sha256": "5cb013c1eb05e1eef9335fa60ef6d8dc5c2b4be4a8d7546e67b3409176487dcd",
+  "real_c_signature_and_block_verification": true,
+  "original_image_modified": false,
+  "host_only": true,
+  "boot_root_authenticated": false,
+  "qemu_tested": false,
+  "hardware_tested": false
+}

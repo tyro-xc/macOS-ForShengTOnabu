@@ -80,6 +80,10 @@ jobs:
           # binaries; install them into an isolated prefix instead.
           curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
           "$RUNNER_TEMP/bin/micromamba" create -y -p "$NABU_TOOLS" -c conda-forge llvm lld llvm-tools lzfse
+          # Several build scripts call `brew --prefix llvm` / hardcode /usr/local/opt/llvm/bin;
+          # point those at the conda toolchain so llvm-objcopy etc. resolve.
+          sudo mkdir -p /usr/local/opt
+          sudo ln -sfn "$NABU_TOOLS" /usr/local/opt/llvm
           # Small native tools have working (sonoma) Intel bottles.
           for p in cmake ninja unifdef dtc; do
             if ! brew list --versions "$p" >/dev/null 2>&1; then
@@ -241,6 +245,8 @@ jobs:
           echo "$NABU_TOOLS/bin" >> "$GITHUB_PATH"
           curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
           "$RUNNER_TEMP/bin/micromamba" create -y -p "$NABU_TOOLS" -c conda-forge llvm lld llvm-tools bison glslang shaderc
+          sudo mkdir -p /usr/local/opt
+          sudo ln -sfn "$NABU_TOOLS" /usr/local/opt/llvm
           find_tool() {
             command -v "$1" 2>/dev/null || true
             for d in "$NABU_TOOLS/bin" /usr/local/opt/llvm/bin /usr/local/opt/lld/bin /opt/homebrew/opt/llvm/bin /opt/homebrew/opt/lld/bin; do

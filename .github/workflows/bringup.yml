@@ -72,8 +72,31 @@ jobs:
           test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
       - name: Install upstream build tools
         run: |
-          brew install cmake ninja unifdef llvm lld dtc
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          # A stalled Homebrew download must not consume the whole job window.
+          # Reuse preinstalled formulae, force bottles (never source builds),
+          # and cap each package at 300 seconds.
+          brew_install_bounded() {
+            pkg="$1"
+            if brew list --versions "$pkg" >/dev/null 2>&1; then
+              echo "==> already installed: $pkg"
+              return 0
+            fi
+            echo "==> installing $pkg (bottle only, max 300s)"
+            perl -e 'alarm 300; exec @ARGV' brew install --force-bottle "$pkg"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "==> WARN: $pkg failed or timed out (rc=$rc); continuing with system tools"
+            fi
+          }
+          brew_install_bounded cmake
+          brew_install_bounded ninja
+          brew_install_bounded unifdef
+          brew_install_bounded llvm
+          brew_install_bounded lld
+          brew_install_bounded dtc
+          if brew --prefix llvm >/dev/null 2>&1; then
+            echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          fi
           python3 -m pip install numpy==2.2.6 capstone==5.0.7 unicorn==2.1.4
       - name: Select the fresh NABU profile
         run: |
@@ -207,10 +230,33 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
-          brew install llvm ninja bison glslang shaderc rustup
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+          # A stalled Homebrew download must not consume the whole job window.
+          # Reuse preinstalled formulae, force bottles (never source builds),
+          # and cap each package at 300 seconds.
+          brew_install_bounded() {
+            pkg="$1"
+            if brew list --versions "$pkg" >/dev/null 2>&1; then
+              echo "==> already installed: $pkg"
+              return 0
+            fi
+            echo "==> installing $pkg (bottle only, max 300s)"
+            perl -e 'alarm 300; exec @ARGV' brew install --force-bottle "$pkg"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "==> WARN: $pkg failed or timed out (rc=$rc); continuing with system tools"
+            fi
+          }
+          brew_install_bounded llvm
+          brew_install_bounded ninja
+          brew_install_bounded bison
+          brew_install_bounded glslang
+          brew_install_bounded shaderc
+          brew_install_bounded rustup
+          for p in llvm bison rustup; do
+            if brew --prefix "$p" >/dev/null 2>&1; then
+              echo "$(brew --prefix "$p")/bin" >> "$GITHUB_PATH"
+            fi
+          done
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           python3 -m pip install capstone==5.0.7
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

@@ -240,7 +240,7 @@ jobs:
           echo "NABU_TOOLS=$NABU_TOOLS/bin" >> "$GITHUB_ENV"
           echo "$NABU_TOOLS/bin" >> "$GITHUB_PATH"
           curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-          "$RUNNER_TEMP/bin/micromamba" create -y -p "$NABU_TOOLS" -c conda-forge llvm lld llvm-tools
+          "$RUNNER_TEMP/bin/micromamba" create -y -p "$NABU_TOOLS" -c conda-forge llvm lld llvm-tools bison glslang shaderc
           find_tool() {
             command -v "$1" 2>/dev/null || true
             for d in "$NABU_TOOLS/bin" /usr/local/opt/llvm/bin /usr/local/opt/lld/bin /opt/homebrew/opt/llvm/bin /opt/homebrew/opt/lld/bin; do
@@ -257,15 +257,7 @@ jobs:
           }
           echo "== preflight (before installs) =="
           check_tools
-          for p in bison glslang shaderc; do
-            if ! brew list --versions "$p" >/dev/null 2>&1; then
-              echo "==> installing $p (max 300s)"
-              perl -e 'alarm 300; exec @ARGV' brew install "$p" || echo "==> WARN: $p failed"
-            else
-              echo "==> already installed: $p"
-            fi
-          done
-          for d in "$NABU_TOOLS/bin" /usr/local/opt/bison/bin; do
+          for d in "$NABU_TOOLS/bin"; do
             if [ -d "$d" ]; then echo "$d" >> "$GITHUB_PATH"; fi
           done
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

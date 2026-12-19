@@ -16,6 +16,8 @@ uint64_t nabuSceneBytes = 0, nabuFrames = 0;
 uint32_t nabuBackground = 0xff000000U;
 uint8_t *nabuHalf = nullptr;
 bool nabuSeenRgb = false;
+bool nabuAwakeAsserted = false;
+bool nabuAwakeReported = false;
 unsigned nabuProbeStages = 0;
 uint64_t nabuLastTraceState = 0, nabuRejectCount = 0, nabuLastRejectState = 0;
 bool nabuTraceSeen = false, nabuLastBlack = true;

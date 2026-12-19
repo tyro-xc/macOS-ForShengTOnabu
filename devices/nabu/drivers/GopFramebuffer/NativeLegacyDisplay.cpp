@@ -524,12 +524,16 @@ public:
     // The removed caffeinate helper used to hold a PreventDisplaySleep assertion. Take the same assertion from the
     // framebuffer itself so WindowServer never starts the 10-minute idle display sleep on this port.
     void nabuAssertDisplayAwake() {
-        IOService *service=IOService::waitForService(IOService::serviceMatching("IOPMrootDomain"));
-        IOPMrootDomain *root=static_cast<IOPMrootDomain *>(service);
-        if(!root){IOLog("NABU27-CPU: display_awake no-root-domain\n");return;}
+        // Never wait for IOPMrootDomain here: startDisplay runs before power management has published it, and
+        // waitForService would block early boot forever. getPMRootDomain is non-blocking; when it is not ready yet
+        // the first presented frame retries from the swap path, long before the 10-minute display idle timer.
+        if(nabuAwakeAsserted)return;
+        IOPMrootDomain *root=IOService::getPMRootDomain();
+        if(!root){if(!nabuAwakeReported){nabuAwakeReported=true;IOLog("NABU27-CPU: display_awake no-root-domain retry-on-present\n");}return;}
         IOPMDriverAssertionID id=root->createPMAssertion(
             kIOPMDriverAssertionPreventDisplaySleepBit|kIOPMDriverAssertionPreventSystemIdleSleepBit,
             kIOPMDriverAssertionLevelOn,this,"org.unixnu.nabu.display-awake");
+        if(id)nabuAwakeAsserted=true;
         IOLog("NABU27-CPU: display_awake assertion=%llu\n",(unsigned long long)id);
     }
     bool start(IOService *provider) override {
@@ -654,6 +658,7 @@ public:
         unsigned gpuHandoff=0;PE_parse_boot_argn("fb-gpu",&gpuHandoff,sizeof(gpuHandoff));
         if (gpuHandoff!=1 && (nabuField<uint32_t>(request, kRequestMasks) & 15U)) {
             native_legacy_swap_stage(1);
+            if(!nabuAwakeAsserted)nabuAssertDisplayAwake();
             if (nabuPresentCpu(request)) {
                 transferred = true;
                 native_legacy_transfer_observed(kIOReturnSuccess, request,

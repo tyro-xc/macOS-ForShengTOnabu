@@ -19,12 +19,9 @@ bool nabuSeenRgb = false;
 bool nabuAwakeAsserted = false;
 bool nabuAwakeReported = false;
 // fb-landscape=1: the display is published as 2560x1600 (landscape) while the GOP scanout stays 1600x2560;
-// the CPU scanout rotates each scene 90 degrees clockwise into the portrait panel.
+// the CPU scanout rotates each scene 90 degrees clockwise into the portrait panel. The getDisplayDimensions
+// override that swaps the published size lives in NativeLegacyDisplay.cpp (the host tests define their own).
 bool nabuLandscape = false;
-void getDisplayDimensions(uint32_t *width,uint32_t *height) override {
-    IOMobileFramebufferLegacy::getDisplayDimensions(width,height);
-    if(nabuLandscape && width && height){const uint32_t swap=*width;*width=*height;*height=swap;}
-}
 bool nabuVideoMatches(uint32_t width,uint32_t height,const PE_Video &video) const {
     return nabuLandscape ? (width==video.v_height && height==video.v_width)
                          : (width==video.v_width && height==video.v_height);

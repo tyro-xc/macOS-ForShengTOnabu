@@ -536,6 +536,12 @@ public:
         if(id)nabuAwakeAsserted=true;
         IOLog("NABU27-CPU: display_awake assertion=%llu\n",(unsigned long long)id);
     }
+    // fb-landscape=1: the display is published as 2560x1600 (landscape) while the GOP scanout stays 1600x2560; the
+    // CPU scanout rotates each scene 90 degrees clockwise into the portrait panel (nabuCpuScanoutRotated90).
+    void getDisplayDimensions(uint32_t *width,uint32_t *height) override {
+        IOMobileFramebufferLegacy::getDisplayDimensions(width,height);
+        if(nabuLandscape && width && height){const uint32_t swap=*width;*width=*height;*height=swap;}
+    }
     bool start(IOService *provider) override {
         if(!startDisplay(provider))return false;
         publishOneLayer();

@@ -76,7 +76,7 @@ int main(void){vcputc_options('a',false);assert(draws==1);
   if typ==b'IDAT':raw+=body
   at+=12+n
  assert len(zlib.decompress(raw))==16*(16*3+1)
- agent=plistlib.loads((data/'Library/LaunchAgents/org.unixnu.nabu.static-desktop.plist').read_bytes());assert agent['LimitLoadToSessionType']=='Aqua' and agent['KeepAlive']=={'SuccessfulExit':False}
+ agent=plistlib.loads((data/'Library/LaunchAgents/org.unixnu.nabu.static-desktop.plist').read_bytes());assert agent['LimitLoadToSessionType']=='Aqua' and agent['RunAtLoad'] is True and 'KeepAlive' not in agent
  js=(desktop/'set-desktop.js').read_text();assert 'setDesktopImageURLForScreenOptionsError' in js and 'desktopImageURLForScreen' in js and 'fileExistsAtPath' in js
  scene=(ROOT/'devices/nabu/drivers/GopFramebuffer/nabu_cpu_scene.inc').read_text();assert 'nabuCpuPixelStats' not in scene and 'plane_geometry=' in scene and 'nabu_console_claim_framebuffer();' in scene
  print('PASS actual 500us clamp reproduced; TRACE retains 125ms; physical console handoff/panic; RAM capture retained; static PNG/agent installer idempotent')

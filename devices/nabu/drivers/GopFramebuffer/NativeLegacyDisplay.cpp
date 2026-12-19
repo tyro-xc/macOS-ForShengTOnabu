@@ -19,6 +19,7 @@
 #include <kern/clock.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
@@ -520,6 +521,17 @@ public:
         OriginalLegacyStateRequest request={1,0,0,1,1,{}};
         applyStateRequest(&request,false);
     }
+    // The removed caffeinate helper used to hold a PreventDisplaySleep assertion. Take the same assertion from the
+    // framebuffer itself so WindowServer never starts the 10-minute idle display sleep on this port.
+    void nabuAssertDisplayAwake() {
+        IOService *service=IOService::waitForService(IOService::serviceMatching("IOPMrootDomain"));
+        IOPMrootDomain *root=static_cast<IOPMrootDomain *>(service);
+        if(!root){IOLog("NABU27-CPU: display_awake no-root-domain\n");return;}
+        IOPMDriverAssertionID id=root->createPMAssertion(
+            kIOPMDriverAssertionPreventDisplaySleepBit|kIOPMDriverAssertionPreventSystemIdleSleepBit,
+            kIOPMDriverAssertionLevelOn,this,"org.unixnu.nabu.display-awake");
+        IOLog("NABU27-CPU: display_awake assertion=%llu\n",(unsigned long long)id);
+    }
     bool start(IOService *provider) override {
         if(!startDisplay(provider))return false;
         publishOneLayer();
@@ -542,6 +554,7 @@ public:
             if(memory) {native_legacy_ring=memory;native_legacy_ring_cap=cap;}
         }
         if(primary && bootMapping)announcePoweredByFirmware();
+        if(primary && bootMapping)nabuAssertDisplayAwake();
         unsigned enabled=0;PE_parse_boot_argn("offline-legacy-pm",&enabled,sizeof(enabled));
         if(!enabled)return true;
         unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));

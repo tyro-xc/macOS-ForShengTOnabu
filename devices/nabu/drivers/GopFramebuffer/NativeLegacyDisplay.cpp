@@ -682,14 +682,14 @@ public:
             uint32_t bw=0,bh=0;getDisplayDimensions(&bw,&bh);
             uint64_t blankLength=(uint64_t)bw*bh*4;
             if(PE_current_console(&blank) || blank.v_baseAddr!=bootMapping->getPhysicalAddress() ||
-               blank.v_width!=bw || blank.v_height!=bh || blank.v_depth!=32 || blank.v_rotate ||
-               !native_legacy_surface_bounds(bw,bh,blank.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {
+               !nabuVideoMatches(bw,bh,blank) || blank.v_depth!=32 || blank.v_rotate ||
+               !native_legacy_surface_bounds((uint32_t)blank.v_width,(uint32_t)blank.v_height,blank.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {
                 native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;
             }
             if(!native_legacy_prepare_scanout()) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
             directToBoot();
             if(!native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),
-                bootMapping->getLength(),blank.v_rowBytes,bw,bh,0xff000000U)) {
+                bootMapping->getLength(),blank.v_rowBytes,(uint32_t)blank.v_width,(uint32_t)blank.v_height,0xff000000U)) {
                 native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;
             }
             __asm__ volatile("dsb sy" ::: "memory");
@@ -1072,6 +1072,7 @@ public:
         unsigned enabled=0;
         PE_parse_boot_argn("offline-legacy-gop",&enabled,sizeof(enabled));
         if(enabled!=1)return false;
+        {unsigned landscape=0;PE_parse_boot_argn("fb-landscape",&landscape,sizeof(landscape));nabuLandscape=landscape==1;}
         PE_Video video={};IOService *provider=getProvider();
         if(!provider || PE_current_console(&video) || !video.v_baseAddr ||
            !video.v_width || !video.v_height || video.v_depth!=32 || video.v_rotate ||
@@ -1084,7 +1085,7 @@ public:
         if(valid) {
             installBootDimensions((uint32_t)video.v_width,(uint32_t)video.v_height);
             uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
-            valid=width==video.v_width && height==video.v_height;
+            valid=nabuVideoMatches(width,height,video);
             if(valid) {
                 OSSafeReleaseNULL(bootMapping);bootMapping=mapping;mapping=nullptr;primary=video.v_display==1;
                 valid=native_legacy_gop_mapping_observed(this,bootMapping,width,height);

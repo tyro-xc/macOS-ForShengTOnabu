@@ -16,16 +16,6 @@ uint64_t nabuSceneBytes = 0, nabuFrames = 0;
 uint32_t nabuBackground = 0xff000000U;
 uint8_t *nabuHalf = nullptr;
 bool nabuSeenRgb = false;
-bool nabuAwakeAsserted = false;
-bool nabuAwakeReported = false;
-// fb-landscape=1: the display is published as 2560x1600 (landscape) while the GOP scanout stays 1600x2560;
-// the CPU scanout rotates each scene 90 degrees clockwise into the portrait panel. The getDisplayDimensions
-// override that swaps the published size lives in NativeLegacyDisplay.cpp (the host tests define their own).
-bool nabuLandscape = false;
-bool nabuVideoMatches(uint32_t width,uint32_t height,const PE_Video &video) const {
-    return nabuLandscape ? (width==video.v_height && height==video.v_width)
-                         : (width==video.v_width && height==video.v_height);
-}
 unsigned nabuProbeStages = 0;
 uint64_t nabuLastTraceState = 0, nabuRejectCount = 0, nabuLastRejectState = 0;
 bool nabuTraceSeen = false, nabuLastBlack = true;
@@ -165,7 +155,7 @@ bool nabuPresentCpu(const OriginalLegacySwapRequest *request) {
     PE_Video video{};
     uint32_t width = 0, height = 0; getDisplayDimensions(&width, &height);
     if (PE_current_console(&video) || video.v_baseAddr != bootMapping->getPhysicalAddress() ||
-        !nabuVideoMatches(width, height, video) || video.v_depth != 32 || video.v_rotate)
+        video.v_width != width || video.v_height != height || video.v_depth != 32 || video.v_rotate)
         return false;
     const uint64_t bytes = uint64_t(width) * height * 4;
     if (!nabuScene) {
@@ -228,13 +218,9 @@ bool nabuPresentCpu(const OriginalLegacySwapRequest *request) {
     }
     const bool hadRgb = nabuSeenRgb;
     if (ready) ready = native_legacy_prepare_scanout() &&
-        (nabuLandscape
-            ? nabuCpuScanoutRotated90(reinterpret_cast<volatile uint8_t *>(bootMapping->getVirtualAddress()),
-                   bootMapping->getLength(), video.v_rowBytes, nabuScene, width, height,
-                   nabuLastScene, nabuLastSceneValid, &nabuWrittenBytes, &nabuSeenRgb)
-            : nabuCpuScanout(reinterpret_cast<volatile uint8_t *>(bootMapping->getVirtualAddress()),
-                   bootMapping->getLength(), video.v_rowBytes, nabuScene, width, height,
-                   nabuLastScene, nabuLastSceneValid, &nabuWrittenBytes, &nabuSeenRgb));
+        nabuCpuScanout(reinterpret_cast<volatile uint8_t *>(bootMapping->getVirtualAddress()),
+                       bootMapping->getLength(), video.v_rowBytes, nabuScene, width, height,
+                       nabuLastScene, nabuLastSceneValid, &nabuWrittenBytes, &nabuSeenRgb);
     if (ready) {
         __asm__ volatile("dsb sy" ::: "memory");
         for (unsigned i = 0; i != 4; ++i) if (changed[i]) {

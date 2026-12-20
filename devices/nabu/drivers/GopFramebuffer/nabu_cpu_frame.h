@@ -71,50 +71,6 @@ static inline bool nabuCpuScanout(volatile uint8_t *output, uint64_t capacity,
     return true;
 }
 
-// Landscape scene (width x height, e.g. 2560x1600) to the portrait panel (height x width, e.g. 1600x2560),
-// 90 degrees clockwise: panel (px, py) = scene[height - 1 - px][py]. The source and destination are both
-// square-free and keep the same pixel count, so the mapping is a pure transpose without scaling. Written
-// in 16x16 tiles so both the scene reads and the panel writes stay sequential within a cache line run.
-static inline bool nabuCpuScanoutRotated90(volatile uint8_t *output, uint64_t capacity,
-                                          uint64_t stride, const uint32_t *scene,
-                                          uint32_t width, uint32_t height,
-                                          uint32_t *previous = nullptr, bool previousValid = false,
-                                          uint64_t *writtenBytes = nullptr, bool *seenRgb = nullptr)
-{
-    if (writtenBytes) *writtenBytes = 0;
-    const uint32_t dstWidth = height, dstHeight = width;
-    if (!output || !scene || !width || !height || (uintptr_t(output) & 3) || (stride & 3) ||
-        stride < uint64_t(dstWidth) * 4 || stride > UINT64_MAX / dstHeight || stride * dstHeight > capacity)
-        return false;
-    const uint64_t bytes = uint64_t(width) * height * 4;
-    if (previous && previousValid && !memcmp(previous, scene, size_t(bytes))) return true;
-    uint32_t anyRgb = 0;
-    const uint32_t B = 16;
-    uint32_t tile[B][B];
-    for (uint32_t py0 = 0; py0 < dstHeight; py0 += B) {
-        const uint32_t py1 = py0 + B < dstHeight ? py0 + B : dstHeight;
-        for (uint32_t px0 = 0; px0 < dstWidth; px0 += B) {
-            const uint32_t px1 = px0 + B < dstWidth ? px0 + B : dstWidth;
-            for (uint32_t px = px0; px < px1; ++px) {
-                const uint32_t *source = scene + uint64_t(dstWidth - 1U - px) * width + py0;
-                for (uint32_t py = py0; py < py1; ++py) tile[px - px0][py - py0] = source[py - py0];
-            }
-            for (uint32_t py = py0; py < py1; ++py) {
-                auto row = reinterpret_cast<volatile uint32_t *>(output + uint64_t(py) * stride) + px0;
-                for (uint32_t px = px0; px < px1; ++px) {
-                    const uint32_t pixel = tile[px - px0][py - py0];
-                    row[px - px0] = pixel;
-                    anyRgb |= pixel;
-                }
-            }
-        }
-    }
-    if (previous) memcpy(previous, scene, size_t(bytes));
-    if (writtenBytes) *writtenBytes = bytes;
-    if (seenRgb && (anyRgb & 0xffffffU)) *seenRgb = true;
-    return true;
-}
-
 static inline bool nabuCpuStageBars(volatile uint8_t *destination, uint64_t bytes,
     uint64_t stride, uint64_t width, uint64_t height, unsigned stages) {
     if (!destination || !width || height<8 || width>UINT64_MAX/4 || stride<width*4 ||

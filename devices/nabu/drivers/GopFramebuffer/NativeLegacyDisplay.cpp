@@ -19,7 +19,6 @@
 #include <kern/clock.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
-#include <IOKit/pwr_mgt/RootDomain.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
@@ -521,34 +520,6 @@ public:
         OriginalLegacyStateRequest request={1,0,0,1,1,{}};
         applyStateRequest(&request,false);
     }
-    // The removed caffeinate helper used to hold a PreventDisplaySleep assertion. Take the same assertion from the
-    // framebuffer itself so WindowServer never starts the 10-minute idle display sleep on this port.
-    void nabuAssertDisplayAwake() {
-        // Never wait for IOPMrootDomain here: startDisplay runs before power management has published it, and
-        // waitForService would block early boot forever. getPMRootDomain is non-blocking; when it is not ready yet
-        // the first presented frame retries from the swap path, long before the 10-minute display idle timer.
-        if(nabuAwakeAsserted)return;
-        // Opt-in only (fb-awake=1): taking the assertion from this kext is the prime suspect for the early-boot hang;
-        // keep the default boot path completely free of IOPMrootDomain calls until that is proven safe on device.
-        unsigned awake=0;PE_parse_boot_argn("fb-awake",&awake,sizeof(awake));
-        if(awake!=1)return;
-        IOPMrootDomain *root=IOService::getPMRootDomain();
-        if(!root){if(!nabuAwakeReported){nabuAwakeReported=true;IOLog("NABU27-CPU: display_awake no-root-domain retry-on-present\n");}return;}
-        // Only ever called from the present path (long after PM init): createPMAssertion submits to the root domain's
-        // power-state queue, so refuse to touch it unless that queue's work loop is live.
-        if(!root->getWorkLoop()){if(!nabuAwakeReported){nabuAwakeReported=true;IOLog("NABU27-CPU: display_awake no-workloop retry-on-present\n");}return;}
-        IOPMDriverAssertionID id=root->createPMAssertion(
-            kIOPMDriverAssertionPreventDisplaySleepBit|kIOPMDriverAssertionPreventSystemIdleSleepBit,
-            kIOPMDriverAssertionLevelOn,this,"org.unixnu.nabu.display-awake");
-        if(id)nabuAwakeAsserted=true;
-        IOLog("NABU27-CPU: display_awake assertion=%llu\n",(unsigned long long)id);
-    }
-    // fb-landscape=1: the display is published as 2560x1600 (landscape) while the GOP scanout stays 1600x2560; the
-    // CPU scanout rotates each scene 90 degrees clockwise into the portrait panel (nabuCpuScanoutRotated90).
-    void getDisplayDimensions(uint32_t *width,uint32_t *height) override {
-        IOMobileFramebufferLegacy::getDisplayDimensions(width,height);
-        if(nabuLandscape && width && height){const uint32_t swap=*width;*width=*height;*height=swap;}
-    }
     bool start(IOService *provider) override {
         if(!startDisplay(provider))return false;
         publishOneLayer();
@@ -571,8 +542,6 @@ public:
             if(memory) {native_legacy_ring=memory;native_legacy_ring_cap=cap;}
         }
         if(primary && bootMapping)announcePoweredByFirmware();
-        // Do NOT create the power assertion here: startDisplay runs before the root domain's power-state queue is
-        // usable and touching it panicked early boot. The first CPU present (kickOnce) takes it instead.
         unsigned enabled=0;PE_parse_boot_argn("offline-legacy-pm",&enabled,sizeof(enabled));
         if(!enabled)return true;
         unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
@@ -672,7 +641,6 @@ public:
         unsigned gpuHandoff=0;PE_parse_boot_argn("fb-gpu",&gpuHandoff,sizeof(gpuHandoff));
         if (gpuHandoff!=1 && (nabuField<uint32_t>(request, kRequestMasks) & 15U)) {
             native_legacy_swap_stage(1);
-            if(!nabuAwakeAsserted)nabuAssertDisplayAwake();
             if (nabuPresentCpu(request)) {
                 transferred = true;
                 native_legacy_transfer_observed(kIOReturnSuccess, request,
@@ -696,14 +664,14 @@ public:
             uint32_t bw=0,bh=0;getDisplayDimensions(&bw,&bh);
             uint64_t blankLength=(uint64_t)bw*bh*4;
             if(PE_current_console(&blank) || blank.v_baseAddr!=bootMapping->getPhysicalAddress() ||
-               !nabuVideoMatches(bw,bh,blank) || blank.v_depth!=32 || blank.v_rotate ||
-               !native_legacy_surface_bounds((uint32_t)blank.v_width,(uint32_t)blank.v_height,blank.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {
+               blank.v_width!=bw || blank.v_height!=bh || blank.v_depth!=32 || blank.v_rotate ||
+               !native_legacy_surface_bounds(bw,bh,blank.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {
                 native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;
             }
             if(!native_legacy_prepare_scanout()) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
             directToBoot();
             if(!native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),
-                bootMapping->getLength(),blank.v_rowBytes,(uint32_t)blank.v_width,(uint32_t)blank.v_height,0xff000000U)) {
+                bootMapping->getLength(),blank.v_rowBytes,bw,bh,0xff000000U)) {
                 native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;
             }
             __asm__ volatile("dsb sy" ::: "memory");
@@ -1086,7 +1054,6 @@ public:
         unsigned enabled=0;
         PE_parse_boot_argn("offline-legacy-gop",&enabled,sizeof(enabled));
         if(enabled!=1)return false;
-        {unsigned landscape=0;PE_parse_boot_argn("fb-landscape",&landscape,sizeof(landscape));nabuLandscape=landscape==1;}
         PE_Video video={};IOService *provider=getProvider();
         if(!provider || PE_current_console(&video) || !video.v_baseAddr ||
            !video.v_width || !video.v_height || video.v_depth!=32 || video.v_rotate ||
@@ -1099,7 +1066,7 @@ public:
         if(valid) {
             installBootDimensions((uint32_t)video.v_width,(uint32_t)video.v_height);
             uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
-            valid=nabuVideoMatches(width,height,video);
+            valid=width==video.v_width && height==video.v_height;
             if(valid) {
                 OSSafeReleaseNULL(bootMapping);bootMapping=mapping;mapping=nullptr;primary=video.v_display==1;
                 valid=native_legacy_gop_mapping_observed(this,bootMapping,width,height);

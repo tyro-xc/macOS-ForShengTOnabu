@@ -528,6 +528,10 @@ public:
         // waitForService would block early boot forever. getPMRootDomain is non-blocking; when it is not ready yet
         // the first presented frame retries from the swap path, long before the 10-minute display idle timer.
         if(nabuAwakeAsserted)return;
+        // Opt-in only (fb-awake=1): taking the assertion from this kext is the prime suspect for the early-boot hang;
+        // keep the default boot path completely free of IOPMrootDomain calls until that is proven safe on device.
+        unsigned awake=0;PE_parse_boot_argn("fb-awake",&awake,sizeof(awake));
+        if(awake!=1)return;
         IOPMrootDomain *root=IOService::getPMRootDomain();
         if(!root){if(!nabuAwakeReported){nabuAwakeReported=true;IOLog("NABU27-CPU: display_awake no-root-domain retry-on-present\n");}return;}
         // Only ever called from the present path (long after PM init): createPMAssertion submits to the root domain's

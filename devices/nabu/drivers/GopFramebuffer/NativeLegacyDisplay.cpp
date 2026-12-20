@@ -530,6 +530,9 @@ public:
         if(nabuAwakeAsserted)return;
         IOPMrootDomain *root=IOService::getPMRootDomain();
         if(!root){if(!nabuAwakeReported){nabuAwakeReported=true;IOLog("NABU27-CPU: display_awake no-root-domain retry-on-present\n");}return;}
+        // Only ever called from the present path (long after PM init): createPMAssertion submits to the root domain's
+        // power-state queue, so refuse to touch it unless that queue's work loop is live.
+        if(!root->getWorkLoop()){if(!nabuAwakeReported){nabuAwakeReported=true;IOLog("NABU27-CPU: display_awake no-workloop retry-on-present\n");}return;}
         IOPMDriverAssertionID id=root->createPMAssertion(
             kIOPMDriverAssertionPreventDisplaySleepBit|kIOPMDriverAssertionPreventSystemIdleSleepBit,
             kIOPMDriverAssertionLevelOn,this,"org.unixnu.nabu.display-awake");
@@ -564,7 +567,8 @@ public:
             if(memory) {native_legacy_ring=memory;native_legacy_ring_cap=cap;}
         }
         if(primary && bootMapping)announcePoweredByFirmware();
-        if(primary && bootMapping)nabuAssertDisplayAwake();
+        // Do NOT create the power assertion here: startDisplay runs before the root domain's power-state queue is
+        // usable and touching it panicked early boot. The first CPU present (kickOnce) takes it instead.
         unsigned enabled=0;PE_parse_boot_argn("offline-legacy-pm",&enabled,sizeof(enabled));
         if(!enabled)return true;
         unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
